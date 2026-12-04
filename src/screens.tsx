@@ -924,7 +924,7 @@ export function Liquidity({ instrument, candles }: ScreenProps) {
                 />
               </div>
               <small>
-                {compact(row.bid + row.ask)} contracts ?{" "}
+                {compact(row.bid + row.ask)} contracts ·{" "}
                 {row.bid > row.ask ? "Bid" : "Ask"} liquidity
               </small>
             </div>

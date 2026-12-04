@@ -15,9 +15,10 @@ npm run preview     # Production preview on localhost:4173
 npm run lint
 npm test
 npm run test:e2e    # Browser workflows and twelve screenshots
+npm run test:production # Built app, static subdirectory and local assets
 ```
 
-Browser tests use installed Chrome. Alternatively run `npx playwright install chromium` and set `PLAYWRIGHT_CHANNEL=chromium`. Hash routes (`#liquidity`, `#gamma-options`, etc.) and relative assets support static hosting and subdirectories without server routing rules. Nothing has been deployed, published or committed.
+Browser tests use installed Chrome. Alternatively run `npx playwright install chromium` and set `PLAYWRIGHT_CHANNEL=chromium`. Hash routes (`#liquidity`, `#gamma-options`, etc.) and relative assets support static hosting and subdirectories without server routing rules. No publishing or deployment was performed as part of this task.
 
 ## Client walkthrough
 
@@ -47,7 +48,9 @@ Orders, positions, journal, alerts, sample history and preferences persist in br
 
 Twelve actual captures are in [screenshots/](screenshots/), covering all six screens at **1920×1080** and **1440×900**. Playwright generates its HTML report in `playwright-report/`. Tests cover the complete trade/journal workflow, stop and target exits, shared live state, alerts, layouts, guided isolation/restart, persistence, chart zoom/pan, filters and static hash routes.
 
-Execution omits commissions, queues, slippage and partial fills. Replay uses closes; intrabar excursions do not execute orders in replay. Seeking/resetting market time does not rewind account executions. Exchange calendars, session expiry and production risk controls are not modeled. Storage is browser-local, with no cloud sync. Drawing tools support horizontal levels. Layouts target desktop rather than phones.
+Verified: **39 unit/integration tests, 15 browser tests, ESLint, TypeScript and production build pass**. The production smoke check also passes under `/client-demo/`, including all six routes, local fonts/assets, guided live movement and account restoration, with no external requests or browser errors.
+
+Execution omits commissions, queues, a separate slippage model and partial fills. Stops fill at the observed tick/close, rather than guaranteeing the stop level. Replay uses closes; intrabar excursions do not execute orders in replay. Seeking/resetting market time does not rewind account executions. Exchange calendars, session expiry and production risk controls are not modeled. Storage is browser-local, with no cloud sync. Drawing tools support horizontal levels. Layouts target desktop rather than phones.
 
 Real feeds, broker execution, authentication, cloud accounts and exchange-grade pricing/matching require future production integrations. Scenarios and alerts are illustrative, not verified forecasts.
 

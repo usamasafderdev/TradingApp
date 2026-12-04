@@ -636,7 +636,7 @@ export function OrderPanel({
         )}
       </Panel>
       <div className="connection">
-        <span /> Simulation engine connected <small>LOCAL · 0 ms</small>
+        <span /> Simulation engine connected <small>LOCAL · NO NETWORK</small>
       </div>
     </aside>
   );
