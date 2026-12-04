@@ -1,52 +1,54 @@
-# Market Fusion
+﻿# Market Fusion — client demo
 
-Local trading platform demonstration with six workspaces, shared deterministic market data, paper execution, and historical replay. Optimized for 1920×1080 and 1440×900 desktops.
+Frontend-only trading prototype with six workspaces, deterministic simulated data, live ticks, historical replay, paper execution, alerts, saved layouts and a guided client walkthrough. No API keys, paid services, real accounts or external backend are required. Fonts and assets are local.
 
 ```sh
 npm install
 npm run dev
 ```
 
-Open http://127.0.0.1:5173. Requires Node.js 22.12+ (verified with Node 24).
+Open http://127.0.0.1:5173. Requires Node.js 22.12+; verified with Node 24.
 
 ```sh
-npm run build       # TypeScript checking and production output in dist/
-npm run lint        # ESLint
-npm test            # Engine and execution unit tests
-npm run test:e2e    # Browser interactions and 12 screenshots
+npm run build       # TypeScript and static production output in dist/
+npm run preview     # Production preview on localhost:4173
+npm run lint
+npm test
+npm run test:e2e    # Browser workflows and twelve screenshots
 ```
 
-Browser tests use installed Google Chrome by default. Alternatively run `npx playwright install chromium` and set `PLAYWRIGHT_CHANNEL=chromium` before testing. Captures are written to [screenshots/](screenshots/); the HTML test report is in `playwright-report/`.
+Browser tests use installed Chrome. Alternatively run `npx playwright install chromium` and set `PLAYWRIGHT_CHANNEL=chromium`. Hash routes (`#liquidity`, `#gamma-options`, etc.) and relative assets support static hosting and subdirectories without server routing rules. Nothing has been deployed, published or committed.
 
-## Workspaces
+## Client walkthrough
 
-- **Terminal:** searchable watchlist, candlesticks, time aggregation, zoom/pan/crosshair, horizontal drawings, gamma and option levels, VWAP, volume/CVD panes, paper orders and positions.
-- **Gamma & Options:** modeled GEX, selectable strikes, expiration and call/put filters, open interest/Greeks views, reaction zones, chart preview, illustrative options flow.
-- **Liquidity:** canvas heatmap generated from seeded order book snapshots, candlesticks, directional trade bubbles, intensity/size/layer controls, hover inspection.
-- **Order Flow:** bid × ask footprints aggregated from underlying trades, clusters, delta, tape, imbalance threshold and volume filters, level inspection and history navigation.
-- **Profile & DOM:** trade-derived volume profiles and 70% volume area, session/second-half anchored profiles, TPO letters, market depth, tape, ladder limit orders and position controls.
-- **Intelligence:** selectable hypothetical scenarios, chart-based entry/stop/target planning, contract risk and position sizing, sample calendar, replay, journal and account performance.
+Click **Start Guided Demo** to begin immediate market movement in an **isolated sample account**. Eleven steps cover Terminal → instruments → gamma levels → options → liquidity → footprint → profile/DOM → protected paper entry → actual target and stop exits → replay → journal/performance. Tips can be hidden and the client can freely explore. **Exit demo** restores the original paper orders, positions, journal and realized P&L; **Restart** resets the sample without overwriting that backup. Labeled sample history remains available in the journal's **Sample History** tab.
 
-## Simulation and execution
+For independent exploration, choose **Simulated Live**, **Historical Replay** or **Paused**. Global controls provide resume and market reset; Intelligence adds replay date, timeline, speed and stepping. The initial session opens at midday rather than its endpoint. Refresh always pauses the stream.
 
-`src/market.ts` generates one-minute sessions for ES, NQ, YM, RTY, MES, MNQ, GC, CL and SPX. All views share the instrument, session, timeframe and replay cursor. Candles, footprints, profiles and buy/sell volume reconcile to the same individual trades. Futures prices respect tick sizes; P&L uses each contract's multiplier. SPX is an index and cannot be paper traded. YM options analytics are explicitly unavailable.
+## Simulation and execution rules
 
-Sessions cover March 16–18, 2026, 09:00–14:29 **UTC**, independent of the computer's timezone. These are synthetic demonstration sessions, not historical exchange data. Replay Play restarts from the beginning at session end; stepping and timeline scrubbing select the shared market state. Prices remain paused until replay advances.
+- Every screen shares the instrument, session, cursor and partial candle. Live mode reveals individual trades; replay reveals completed one-minute candles. Other timeframes aggregate the same trades. ES/MES and NQ/MNQ share their underlying paths; other instruments have distinct deterministic movements. Tick sizes and contract multipliers govern prices and P&L. SPX is an index and cannot be paper traded; YM options analytics are unavailable.
+- Synthetic sessions start March 16–18, 2026 at 09:00 UTC. One application-level timer drives all pages. Live simulation continues beyond the historical 14:29 endpoint.
+- Market orders fill at the current simulated price. Marketable limit/stop orders fill at that price; resting orders and protective exits evaluate on subsequent live trades or replay closes. Limits preserve their requested price and record a separate fill price. GTC orders remain until filled or cancelled. Positions support averaging, reduction, reversal and flattening. A protective exit removes the position and its other protection. Reduce-only orders revalidate at execution; post-only orders must initially rest away from market.
+- Balance is $100,000 plus realized P&L; equity also includes marked open P&L. P&L = `(exit − average entry) × signed contracts × multiplier`. Risk = `abs(entry − stop) × quantity × multiplier`; reward uses target distance. Position sizing rounds down within the budget. Invalid prices, quantities and incorrectly sided brackets are rejected.
+- GEX = `(call OI − put OI) × modeled gamma × multiplier × spot² × 0.01`. OI is seeded by strike/expiry. Call/put walls maximize the corresponding OI; gamma flip interpolates the negative-to-positive GEX crossing and rounds to a valid tick. Expiry is shared across the app. This is an illustrative model, not proprietary MenthorQ analytics. IV rank and calendar entries are labeled sample fixtures.
+- Evolving heatmap bands and exact-tick DOM use the same depth function; heatmap buckets sum those quantities. Bubble area scales with executed volume. Footprints use a shared tick grid, separate bid/ask columns, diagonal and stacked imbalances, filters and exact-tick resolution. Absorption/exhaustion markers are illustrative candidates.
+- Profiles sum executed volume. A contiguous 70% value area expands around POC; anchors start at a selectable candle. TPO letters represent actually visited 30-minute auction periods.
 
-Market orders fill at the current simulated close. Marketable limit/stop orders fill at that close; resting orders are checked against subsequent replay closes. This simplified model does not model intrabar fills, queues, commissions, slippage or partial executions. Brackets apply position-level stop/target protection; the first triggered exit flattens the position. Reversals realize the closed portion and open the residual at the execution price. Moving the replay cursor does not undo account executions; reset the paper account for an independent replay.
+## Local controls
 
-Risk/reward is `abs(target-entry) / abs(entry-stop)`. Dollar risk is `abs(entry-stop) × multiplier × quantity`. Budget sizing rounds down. For the ES example 6,051.25 / 6,028 / 6,080, risk is **$1,162.50**, reward **$1,437.50**, and R:R **1.24**. The inconsistent R:R in the reference was corrected.
+The bell opens functional alerts and activity. Price/gamma crossings, unusual volume, absolute delta imbalance and liquidity changes evaluate only when the stream advances, once per rule per candle. Volume uses the previous 20 bars; liquidity compares near-book totals. Users can create, enable, disable and delete alerts. Sample alerts are isolated from private alerts.
 
-Options use a transparent illustrative gamma shape and seeded OI. GEX = `(call OI − put OI) × gamma × multiplier × spot² × 0.01`. They do not reproduce proprietary analytics. IV rank and calendar entries are labeled sample fixtures. Scenario cards express hypothetical conditions without forecast probabilities. Anchored profile uses the second half of the visible session. Absorption flags and TPO letters are illustrative.
+Drag dividers or use their arrow keys to resize major panels. **Panels** collapses optional sections; **Workspace** saves, loads, deletes and resets named layouts. Charts support fullscreen (Escape to exit), zoom/pan/crosshair, indicators and horizontal level drawings. **Ctrl/Cmd+K** opens search.
 
-Zustand persists paper orders, positions, journal and preferences in browser localStorage (`market-fusion-v1`). Settings support account JSON export and a confirmed local reset. Search shortcut: **Ctrl/Cmd+K**. No credentials, broker integration or paid data service is required.
+Orders, positions, journal, alerts, sample history and preferences persist in browser localStorage (`market-fusion-v1`). Settings supports JSON export and separately confirmed account/demo resets.
 
-## Source map and licensing
+## Verification and limits
 
-`App.tsx` owns the shell and settings, `screens.tsx` the six workspaces, `Chart.tsx` the chart/canvas layers, `ui.tsx` shared controls, `store.ts` account/replay state, and `market.ts` deterministic calculations. Custom CSS follows the supplied design system. React, Vite, Zustand and Lucide use permissive licenses. Lightweight Charts is Apache-2.0; its built-in TradingView attribution is preserved. Font families fall back to system sans-serif when Google Fonts is unavailable.
+Twelve actual captures are in [screenshots/](screenshots/), covering all six screens at **1920×1080** and **1440×900**. Playwright generates its HTML report in `playwright-report/`. Tests cover the complete trade/journal workflow, stop and target exits, shared live state, alerts, layouts, guided isolation/restart, persistence, chart zoom/pan, filters and static hash routes.
 
-No Git commits, pushes or deployment were performed.
+Execution omits commissions, queues, slippage and partial fills. Replay uses closes; intrabar excursions do not execute orders in replay. Seeking/resetting market time does not rewind account executions. Exchange calendars, session expiry and production risk controls are not modeled. Storage is browser-local, with no cloud sync. Drawing tools support horizontal levels. Layouts target desktop rather than phones.
 
-## Verified checks
+Real feeds, broker execution, authentication, cloud accounts and exchange-grade pricing/matching require future production integrations. Scenarios and alerts are illustrative, not verified forecasts.
 
-TypeScript/production build and ESLint pass. **18 unit tests and 6 browser tests pass.** The unit suite covers deterministic data, tick sizes, trade/volume/footprint reconciliation, aggregation, value area, snapshots, risk, and paper fills/reductions/reversals/cancellation/protection. Browser checks cover all six workspaces at both target resolutions, all instruments, a single-candle replay, layers, drawings, filters, execution, persistence, planning, search, settings and heatmap inspection. The screenshot suite captures every workspace at both sizes and checks for overflow and browser errors.
+The existing React/TypeScript/Vite architecture is retained. Shared modules cover market data, Zustand state/execution, charts, workspaces, footprints and controls; `client-demo.css` contains the completion styling. TradingView attribution is preserved. Font and chart licenses ship in [public/licenses/](public/licenses/).

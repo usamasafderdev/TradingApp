@@ -26,6 +26,8 @@ export type Order = {
   stop?: number;
   target?: number;
   fillPrice?: number;
+  reduceOnly?: boolean;
+  postOnly?: boolean;
 };
 export type Position = {
   symbol: string;
@@ -68,7 +70,7 @@ export const defaultLayout: Layout = {
   journal: true,
   watchWidth: 204,
   sideWidth: 280,
-  journalHeight: 224,
+  journalHeight: 200,
 };
 export type AlertRule = {
   id: string;
@@ -295,6 +297,30 @@ export const useMarket = create<State>()(
               ? price
               : roundTick(input.price, instrument.tick),
           sign = input.side === "Buy" ? 1 : -1;
+        const position = s.positions.find((p) => p.symbol === s.symbol);
+        if (
+          input.reduceOnly &&
+          (!position ||
+            Math.sign(position.qty) === sign ||
+            input.qty > Math.abs(position.qty))
+        ) {
+          set({
+            notice:
+              "Reduce only requires an opposing quantity within the open position.",
+          });
+          return;
+        }
+        if (
+          input.postOnly &&
+          (input.type !== "Limit" ||
+            (input.side === "Buy" ? entry >= price : entry <= price))
+        ) {
+          set({
+            notice:
+              "Post only requires a resting limit price away from the market.",
+          });
+          return;
+        }
         if (
           (input.stop !== undefined && (input.stop - entry) * sign >= 0) ||
           (input.target !== undefined && (input.target - entry) * sign <= 0)
@@ -320,7 +346,13 @@ export const useMarket = create<State>()(
           id: uid(),
           status: "Working",
         };
-        if (order.stop === entry || order.target === entry) {
+        if (
+          [order.price, order.stop, order.target].some(
+            (p) => p !== undefined && p <= 0,
+          ) ||
+          order.stop === entry ||
+          order.target === entry
+        ) {
           set({
             notice: "Protection must be at least one tick away from entry.",
           });
@@ -383,6 +415,7 @@ export const useMarket = create<State>()(
       },
       seek: (cursor, day) =>
         set({
+          chartReset: get().chartReset + 1,
           cursor: Math.max(1, Math.min(330, Math.floor(cursor))),
           day: day ?? get().day,
           liveTick: 13,
@@ -787,7 +820,9 @@ function processMarket(previous: State) {
 function evaluateAlerts(previous: State) {
   const s = useMarket.getState();
   for (const a of s.alerts.filter(
-    (a) => a.enabled && (a.sample ? s.accountMode === "sample" : s.accountMode === "paper"),
+    (a) =>
+      a.enabled &&
+      (a.sample ? s.accountMode === "sample" : s.accountMode === "paper"),
   )) {
     const instrument = instruments.find((i) => i.symbol === a.symbol)!,
       data = currentCandles(s, a.symbol),
@@ -846,6 +881,22 @@ function fillOrder(id: string, price: number, reason = "Paper execution") {
   const instrument = instruments.find((i) => i.symbol === o.symbol)!,
     p = s.positions.find((p) => p.symbol === o.symbol),
     signed = o.qty * (o.side === "Buy" ? 1 : -1);
+  if (
+    o.reduceOnly &&
+    (!p || Math.sign(p.qty) === Math.sign(signed) || o.qty > Math.abs(p.qty))
+  ) {
+    useMarket.setState({
+      orders: s.orders.map((order) =>
+        order.id === id ? { ...order, status: "Cancelled" } : order,
+      ),
+      notice: "Reduce-only order cancelled because the position changed",
+    });
+    notify(
+      `${o.symbol} reduce-only order cancelled · position changed`,
+      "order",
+    );
+    return;
+  }
   const positions = s.positions.filter((p) => p.symbol !== o.symbol);
   let journal = s.journal,
     realized = s.realized;

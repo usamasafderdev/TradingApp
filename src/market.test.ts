@@ -34,9 +34,7 @@ describe("deterministic market engine", () => {
     expect(a).toEqual(
       liquidityBook(instruments[0], 6051.25, 1773651600, 5990, 6090, 1),
     );
-    expect(a.every((r) => r.bid >= 0 && r.ask >= 0)).toBe(
-      true,
-    );
+    expect(a.every((r) => r.bid >= 0 && r.ask >= 0)).toBe(true);
     expect(session("ES", 2)[0].time - session("ES", 0)[0].time).toBe(2 * 86400);
   });
   for (const instrument of instruments)
@@ -137,15 +135,24 @@ describe("paper execution", () => {
     expect(s().orders[0].status).toBe("Filled");
   });
   it("protective stop closes a position when replay crosses it", () => {
-    const s = () => useMarket.getState(),data=session('ES');
-    const index=data.findIndex((c,i)=>i>80&&i<200&&data[i+1].close<c.close-.25);
-    s().seek(index+1);
-    const p=data[index].close;
-    s().place({ side: "Buy", qty: 1, price: p, type: "Market", stop: p-.25 });
+    const s = () => useMarket.getState(),
+      data = session("ES");
+    const index = data.findIndex(
+      (c, i) => i > 80 && i < 200 && data[i + 1].close < c.close - 0.25,
+    );
+    s().seek(index + 1);
+    const p = data[index].close;
+    s().place({
+      side: "Buy",
+      qty: 1,
+      price: p,
+      type: "Market",
+      stop: p - 0.25,
+    });
     expect(s().positions).toHaveLength(1);
     s().advance();
     expect(s().positions).toHaveLength(0);
-    expect(s().journal[0].note).toBe('Stop loss');
+    expect(s().journal[0].note).toBe("Stop loss");
   });
   it("rejects invalid quantities and index executions", () => {
     const s = () => useMarket.getState();

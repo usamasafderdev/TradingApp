@@ -48,6 +48,7 @@ type Props = {
   selectedLevel?: number;
   anchorTime?: number;
   tpo?: boolean;
+  priceOnly?: boolean;
 };
 export default function Chart({
   candles,
@@ -69,6 +70,7 @@ export default function Chart({
   selectedLevel,
   anchorTime,
   tpo = false,
+  priceOnly = false,
 }: Props) {
   const host = useRef<HTMLDivElement>(null),
     canvas = useRef<HTMLCanvasElement>(null),
@@ -82,7 +84,9 @@ export default function Chart({
       price: number;
       quantity: number;
     } | null>(null);
-  const { timeframe, gamma, walls, showVwap, volume, cvd, crosshair } = state;
+  const { timeframe, gamma, walls, showVwap, crosshair } = state;
+  const volume = state.volume && !priceOnly,
+    cvd = state.cvd && !priceOnly;
   const manualView = useRef(false);
   useEffect(() => {
     const panel = host.current?.closest(".panel");
@@ -170,7 +174,8 @@ export default function Chart({
         if (mode === "plan")
           extra.push(
             ...[entry, stop, target].filter(
-              (v): v is number => v !== undefined,
+              (v): v is number =>
+                v !== undefined && Number.isFinite(v) && v > 0,
             ),
           );
         if (selectedLevel !== undefined) extra.push(selectedLevel);
@@ -183,13 +188,14 @@ export default function Chart({
         };
       },
     });
-    series
-      .priceScale()
-      .applyOptions({ scaleMargins: { top: 0.08, bottom: 0.08 } });
+    series.priceScale().applyOptions({
+      scaleMargins: { top: priceOnly ? 0.15 : 0.08, bottom: 0.08 },
+    });
     priceSeries.current = series;
     series.setData(data.map((c) => ({ ...c, time: c.time as Time })));
     const annotations: { price: number; color: string; title: string }[] = [];
     const priceLine = (price: number, color: string, title: string) => {
+      if (!Number.isFinite(price) || price <= 0) return null;
       annotations.push({ price, color, title });
       return series.createPriceLine({
         price,
@@ -293,12 +299,10 @@ export default function Chart({
       chart.panes()[volume ? 2 : 1].setHeight(72);
     }
     const fit = () =>
-      chart
-        .timeScale()
-        .setVisibleLogicalRange({
-          from: -0.5,
-          to: Math.max(1, data.length - 0.5) + 0.8,
-        });
+      chart.timeScale().setVisibleLogicalRange({
+        from: -0.5,
+        to: Math.max(1, data.length - 0.5) + 0.8,
+      });
     if (
       manualView.current &&
       savedRange.current.key === rangeKey &&
@@ -341,6 +345,11 @@ export default function Chart({
     });
     const draw = () => {
       if (!active) return;
+      const range = chart.timeScale().getVisibleLogicalRange();
+      if (range) {
+        container.dataset.visibleFrom = String(range.from);
+        container.dataset.visibleTo = String(range.to);
+      }
       const el = canvas.current;
       if (!el) return;
       const ctx = el.getContext("2d");
@@ -388,13 +397,13 @@ export default function Chart({
             );
             for (const row of snapshot) {
               const p = row.price,
-                y = series.priceToCoordinate(p);
+                y = series.priceToCoordinate(p - step / 2);
               if (y === null) continue;
               const intensity = Math.min(
                 1,
                 (row.bid + row.ask) / ((2100 * step) / instrument.tick),
               );
-              const yn = series.priceToCoordinate(p + step);
+              const yn = series.priceToCoordinate(p + step / 2);
               ctx.fillStyle =
                 intensity > 0.72
                   ? `rgba(255,174,0,${opacity * intensity})`
@@ -663,7 +672,12 @@ export default function Chart({
         </span>
         <span className="positive">{compact(total)} VOL</span>
       </div>
-      <div className="chart-host" ref={host} />
+      <div
+        className="chart-host"
+        ref={host}
+        role="img"
+        aria-label={`${instrument.symbol} interactive candlestick chart`}
+      />
       <canvas className="chart-overlay" ref={canvas} />
       {heatHover && (
         <div

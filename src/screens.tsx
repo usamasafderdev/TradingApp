@@ -90,7 +90,6 @@ function MarketOverview({ instrument, candles }: ScreenProps) {
   const [tab, setTab] = useState("Market Overview"),
     l = levels(instrument, candles.at(-1)!.close, useMarket.getState().expiry),
     price = candles.at(-1)!.close,
-    profile = profileLevels(candles, instrument),
     total = candles.reduce((s, c) => s + c.volume, 0),
     buy = candles.reduce((s, c) => s + c.buy, 0),
     net = optionsChain(instrument, price, useMarket.getState().expiry).reduce(
@@ -135,12 +134,22 @@ function MarketOverview({ instrument, candles }: ScreenProps) {
             </p>
           </div>
         </div>
-      ) : tab!=='Market Overview'?<OverviewDetails tab={tab} instrument={instrument} candles={candles}/>: (
+      ) : tab !== "Market Overview" ? (
+        <OverviewDetails tab={tab} instrument={instrument} candles={candles} />
+      ) : (
         <div className="overview-cards">
           <Panel title={`${instrument.symbol} Market`}>
-            <div className={`market-price ${price>=candles[0].open?'positive':'negative'}`}>{fmt(price)}</div>
-            <small className={price>=candles[0].open?'positive':'negative'}>
-              {price>=candles[0].open?'+':''}{fmt(price - candles[0].open)} ({price>=candles[0].open?'+':''}
+            <div
+              className={`market-price ${price >= candles[0].open ? "positive" : "negative"}`}
+            >
+              {fmt(price)}
+            </div>
+            <small
+              className={price >= candles[0].open ? "positive" : "negative"}
+            >
+              {price >= candles[0].open ? "+" : ""}
+              {fmt(price - candles[0].open)} (
+              {price >= candles[0].open ? "+" : ""}
               {((price / candles[0].open - 1) * 100).toFixed(2)}%)
             </small>
             <Sparkline
@@ -148,44 +157,24 @@ function MarketOverview({ instrument, candles }: ScreenProps) {
               values={candles.filter((_, i) => i % 3 === 0).map((c) => c.close)}
             />
           </Panel>
-          <Panel
-            title={
-              tab === "Intraday Stats"
-                ? "Session Auction"
-                : "Key Levels (Options / Gamma)"
-            }
-          >
-            {tab === "Intraday Stats" ? (
-              <>
-                <Metric label="POC" value={fmt(profile.poc)} />
-                <Metric label="Value Area High" value={fmt(profile.vah)} />
-                <Metric label="Value Area Low" value={fmt(profile.val)} />
-              </>
-            ) : (
-              <>
-                <Metric
-                  label="Call Wall"
-                  value={instrument.options ? fmt(l.call) : "Unavailable"}
-                  tone="lime"
-                />
-                <Metric
-                  label="Gamma Flip"
-                  value={instrument.options ? fmt(l.flip) : "Unavailable"}
-                  tone="cyan"
-                />
-                <Metric
-                  label="Put Wall"
-                  value={instrument.options ? fmt(l.put) : "Unavailable"}
-                  tone="negative"
-                />
-              </>
-            )}
+          <Panel title="Key Levels (Options / Gamma)">
+            <Metric
+              label="Call Wall"
+              value={instrument.options ? fmt(l.call) : "Unavailable"}
+              tone="lime"
+            />
+            <Metric
+              label="Gamma Flip"
+              value={instrument.options ? fmt(l.flip) : "Unavailable"}
+              tone="cyan"
+            />
+            <Metric
+              label="Put Wall"
+              value={instrument.options ? fmt(l.put) : "Unavailable"}
+              tone="negative"
+            />
           </Panel>
-          <Panel
-            title={
-              tab === "Options Summary" ? "Options Analytics" : "Market Metrics"
-            }
-          >
+          <Panel title="Market Metrics">
             <Metric
               label="Model Net Gamma"
               value={instrument.options ? compact(net) : "Unavailable"}
@@ -221,10 +210,12 @@ function MarketOverview({ instrument, candles }: ScreenProps) {
           </Panel>
           <Panel title="Session Bias">
             <div
-              className={`bias ${price >= (instrument.options?l.flip:vwap(candles)) ? "positive" : "negative"}`}
+              className={`bias ${price >= (instrument.options ? l.flip : vwap(candles)) ? "positive" : "negative"}`}
             >
               <TrendingUp size={27} />
-              {price >= (instrument.options?l.flip:vwap(candles)) ? "Bullish" : "Bearish"}
+              {price >= (instrument.options ? l.flip : vwap(candles))
+                ? "Bullish"
+                : "Bearish"}
             </div>
             <p>
               {price >= (instrument.options ? l.flip : vwap(candles))
@@ -240,28 +231,212 @@ function MarketOverview({ instrument, candles }: ScreenProps) {
     </Panel>
   );
 }
-function OverviewDetails({tab,instrument,candles}:ScreenProps&{tab:string}){
- const s=useMarket(),price=candles.at(-1)!.close,l=levels(instrument,price,s.expiry),p=profileLevels(candles,instrument),chain=optionsChain(instrument,price,s.expiry),total=candles.reduce((sum,c)=>sum+c.volume,0),buy=candles.reduce((sum,c)=>sum+c.buy,0),swing=candles.slice(-30);
- const cards=tab==='Levels & Zones'?[
-  {title:'Options Levels',rows:[['Call Wall',instrument.options?fmt(l.call):'Unavailable'],['Gamma Flip',instrument.options?fmt(l.flip):'Unavailable'],['Put Wall',instrument.options?fmt(l.put):'Unavailable']]},
-  {title:'Volume Value Area',rows:[['VAH',fmt(p.vah)],['POC',fmt(p.poc)],['VAL',fmt(p.val)]]},
-  {title:'Swing Levels · Last 30m',rows:[['Swing High',fmt(Math.max(...swing.map(c=>c.high)))],['Swing Low',fmt(Math.min(...swing.map(c=>c.low)))],['VWAP',fmt(vwap(candles))]]},
-  {title:'Distance from Spot',rows:[['Call Wall',instrument.options?fmt(l.call-price)+' pts':'Unavailable'],['Gamma Flip',instrument.options?fmt(l.flip-price)+' pts':'Unavailable'],['Put Wall',instrument.options?fmt(l.put-price)+' pts':'Unavailable']]},
-  {title:'Auction Context',rows:[['Spot',fmt(price)],['Above POC',price>=p.poc?'Yes':'No'],['In Value',price>=p.val&&price<=p.vah?'Yes':'No']]},
- ]:tab==='Options Summary'?[
-  {title:'Model Exposure',rows:[['Net GEX',chain.length?compact(chain.reduce((sum,r)=>sum+r.gex,0)):'Unavailable'],['Expiration',`${[7,14,35][s.expiry]} days`],['Strikes',chain.length||'Unavailable']]},
-  {title:'Open Interest',rows:[['Call OI',chain.length?compact(chain.reduce((sum,r)=>sum+r.coi,0)):'Unavailable'],['Put OI',chain.length?compact(chain.reduce((sum,r)=>sum+r.poi,0)):'Unavailable'],['Put / Call',chain.length?(chain.reduce((sum,r)=>sum+r.poi,0)/chain.reduce((sum,r)=>sum+r.coi,0)).toFixed(2):'Unavailable']]},
-  {title:'Model Greeks · Mid Strike',rows:[['Delta',chain[6]?.delta.toFixed(3)||'Unavailable'],['Gamma',chain[6]?.gamma.toFixed(4)||'Unavailable'],['IV',chain.length?chain[6].iv.toFixed(1)+'%':'Unavailable']]},
-  {title:'Option Quotes · Mid Strike',rows:[['Strike',chain.length?fmt(chain[6].strike):'Unavailable'],['Call Ask',chain.length?fmt(chain[6].call+.25):'Unavailable'],['Put Ask',chain.length?fmt(chain[6].put+.25):'Unavailable']]},
-  {title:'Model Notice',rows:[['Source','Local synthetic'],['OI','Seeded model'],['Signals','Illustrative']]},
- ]:[
-  {title:'Executed Volume',rows:[['Total',compact(total)],['Buy',compact(buy)],['Sell',compact(total-buy)]]},
-  {title:'Order Flow',rows:[['Net Delta',compact(candles.at(-1)!.cvd)],['Buy Share',(buy/total*100).toFixed(1)+'%'],['Trades',fmt(candles.reduce((sum,c)=>sum+c.trades.length,0),0)]]},
-  {title:'Price Statistics',rows:[['Open',fmt(candles[0].open)],['High',fmt(Math.max(...candles.map(c=>c.high)))],['Low',fmt(Math.min(...candles.map(c=>c.low)))]]},
-  {title:'Session State',rows:[['Minutes',candles.length],['Last Candle Vol',fmt(candles.at(-1)!.volume,0)],['VWAP',fmt(vwap(candles))]]},
-  {title:'Auction Position',rows:[['Current Price',fmt(price)],['POC',fmt(p.poc)],['From VWAP',fmt(price-vwap(candles))+' pts']]},
- ];
- return <div className="overview-cards">{cards.map(card=><Panel key={card.title} title={card.title}>{card.rows.map(([label,value])=><Metric key={label} label={String(label)} value={value}/>)}</Panel>)}</div>;
+function OverviewDetails({
+  tab,
+  instrument,
+  candles,
+}: ScreenProps & { tab: string }) {
+  const s = useMarket(),
+    price = candles.at(-1)!.close,
+    l = levels(instrument, price, s.expiry),
+    p = profileLevels(candles, instrument),
+    chain = optionsChain(instrument, price, s.expiry),
+    total = candles.reduce((sum, c) => sum + c.volume, 0),
+    buy = candles.reduce((sum, c) => sum + c.buy, 0),
+    swing = candles.slice(-30);
+  const cards =
+    tab === "Levels & Zones"
+      ? [
+          {
+            title: "Options Levels",
+            rows: [
+              ["Call Wall", instrument.options ? fmt(l.call) : "Unavailable"],
+              ["Gamma Flip", instrument.options ? fmt(l.flip) : "Unavailable"],
+              ["Put Wall", instrument.options ? fmt(l.put) : "Unavailable"],
+            ],
+          },
+          {
+            title: "Volume Value Area",
+            rows: [
+              ["VAH", fmt(p.vah)],
+              ["POC", fmt(p.poc)],
+              ["VAL", fmt(p.val)],
+            ],
+          },
+          {
+            title: "Swing Levels · Last 30m",
+            rows: [
+              ["Swing High", fmt(Math.max(...swing.map((c) => c.high)))],
+              ["Swing Low", fmt(Math.min(...swing.map((c) => c.low)))],
+              ["VWAP", fmt(vwap(candles))],
+            ],
+          },
+          {
+            title: "Distance from Spot",
+            rows: [
+              [
+                "Call Wall",
+                instrument.options
+                  ? fmt(l.call - price) + " pts"
+                  : "Unavailable",
+              ],
+              [
+                "Gamma Flip",
+                instrument.options
+                  ? fmt(l.flip - price) + " pts"
+                  : "Unavailable",
+              ],
+              [
+                "Put Wall",
+                instrument.options
+                  ? fmt(l.put - price) + " pts"
+                  : "Unavailable",
+              ],
+            ],
+          },
+          {
+            title: "Auction Context",
+            rows: [
+              ["Spot", fmt(price)],
+              ["Above POC", price >= p.poc ? "Yes" : "No"],
+              ["In Value", price >= p.val && price <= p.vah ? "Yes" : "No"],
+            ],
+          },
+        ]
+      : tab === "Options Summary"
+        ? [
+            {
+              title: "Model Exposure",
+              rows: [
+                [
+                  "Net GEX",
+                  chain.length
+                    ? compact(chain.reduce((sum, r) => sum + r.gex, 0))
+                    : "Unavailable",
+                ],
+                ["Expiration", `${[7, 14, 35][s.expiry]} days`],
+                ["Strikes", chain.length || "Unavailable"],
+              ],
+            },
+            {
+              title: "Open Interest",
+              rows: [
+                [
+                  "Call OI",
+                  chain.length
+                    ? compact(chain.reduce((sum, r) => sum + r.coi, 0))
+                    : "Unavailable",
+                ],
+                [
+                  "Put OI",
+                  chain.length
+                    ? compact(chain.reduce((sum, r) => sum + r.poi, 0))
+                    : "Unavailable",
+                ],
+                [
+                  "Put / Call",
+                  chain.length
+                    ? (
+                        chain.reduce((sum, r) => sum + r.poi, 0) /
+                        chain.reduce((sum, r) => sum + r.coi, 0)
+                      ).toFixed(2)
+                    : "Unavailable",
+                ],
+              ],
+            },
+            {
+              title: "Model Greeks · Mid Strike",
+              rows: [
+                ["Delta", chain[6]?.delta.toFixed(3) || "Unavailable"],
+                ["Gamma", chain[6]?.gamma.toFixed(4) || "Unavailable"],
+                [
+                  "IV",
+                  chain.length ? chain[6].iv.toFixed(1) + "%" : "Unavailable",
+                ],
+              ],
+            },
+            {
+              title: "Option Quotes · Mid Strike",
+              rows: [
+                ["Strike", chain.length ? fmt(chain[6].strike) : "Unavailable"],
+                [
+                  "Call Ask",
+                  chain.length ? fmt(chain[6].call + 0.25) : "Unavailable",
+                ],
+                [
+                  "Put Ask",
+                  chain.length ? fmt(chain[6].put + 0.25) : "Unavailable",
+                ],
+              ],
+            },
+            {
+              title: "Model Notice",
+              rows: [
+                ["Source", "Local synthetic"],
+                ["OI", "Seeded model"],
+                ["Signals", "Illustrative"],
+              ],
+            },
+          ]
+        : [
+            {
+              title: "Executed Volume",
+              rows: [
+                ["Total", compact(total)],
+                ["Buy", compact(buy)],
+                ["Sell", compact(total - buy)],
+              ],
+            },
+            {
+              title: "Order Flow",
+              rows: [
+                ["Net Delta", compact(candles.at(-1)!.cvd)],
+                ["Buy Share", ((buy / total) * 100).toFixed(1) + "%"],
+                [
+                  "Trades",
+                  fmt(
+                    candles.reduce((sum, c) => sum + c.trades.length, 0),
+                    0,
+                  ),
+                ],
+              ],
+            },
+            {
+              title: "Price Statistics",
+              rows: [
+                ["Open", fmt(candles[0].open)],
+                ["High", fmt(Math.max(...candles.map((c) => c.high)))],
+                ["Low", fmt(Math.min(...candles.map((c) => c.low)))],
+              ],
+            },
+            {
+              title: "Session State",
+              rows: [
+                ["Minutes", candles.length],
+                ["Last Candle Vol", fmt(candles.at(-1)!.volume, 0)],
+                ["VWAP", fmt(vwap(candles))],
+              ],
+            },
+            {
+              title: "Auction Position",
+              rows: [
+                ["Current Price", fmt(price)],
+                ["POC", fmt(p.poc)],
+                ["From VWAP", fmt(price - vwap(candles)) + " pts"],
+              ],
+            },
+          ];
+  return (
+    <div className="overview-cards">
+      {cards.map((card) => (
+        <Panel key={card.title} title={card.title}>
+          {card.rows.map(([label, value]) => (
+            <Metric key={label} label={String(label)} value={value} />
+          ))}
+        </Panel>
+      ))}
+    </div>
+  );
 }
 export function GammaOptions({ instrument, candles }: ScreenProps) {
   const { expiry } = useMarket();
@@ -433,6 +608,7 @@ export function GammaOptions({ instrument, candles }: ScreenProps) {
               candles={candles}
               instrument={instrument}
               selectedLevel={selected ?? undefined}
+              priceOnly
             />
           </Panel>
         </div>
@@ -1099,7 +1275,7 @@ export function Intelligence({ instrument, candles }: ScreenProps) {
                 name: "Range / Rotation",
                 icon: Waves,
                 color: "cyan",
-                text: `Balance between ${fmt(l.flip, 0)} – ${fmt(price + 10, 0)}.`,
+                text: `Balance between ${fmt(Math.min(l.flip, price + 10), 0)} – ${fmt(Math.max(l.flip, price + 10), 0)}.`,
               },
               {
                 name: "Bearish Reversal",
@@ -1121,7 +1297,15 @@ export function Intelligence({ instrument, candles }: ScreenProps) {
                         instrument.tick,
                       ),
                     );
-                    setTarget(l.call);
+                    setTarget(
+                      Math.max(
+                        l.call,
+                        roundTick(
+                          price + (10 * instrument.base) / 6051.25,
+                          instrument.tick,
+                        ),
+                      ),
+                    );
                   } else if (v.name === "Bearish Reversal") {
                     setEntry(price);
                     setStop(
@@ -1130,10 +1314,23 @@ export function Intelligence({ instrument, candles }: ScreenProps) {
                         instrument.tick,
                       ),
                     );
-                    setTarget(l.put);
+                    setTarget(
+                      Math.min(
+                        l.put,
+                        roundTick(
+                          price - (10 * instrument.base) / 6051.25,
+                          instrument.tick,
+                        ),
+                      ),
+                    );
                   } else {
                     setEntry(price);
-                    setStop(l.flip);
+                    setStop(
+                      roundTick(
+                        price - (10 * instrument.base) / 6051.25,
+                        instrument.tick,
+                      ),
+                    );
                     setTarget(
                       roundTick(
                         price + (10 * instrument.base) / 6051.25,
@@ -1236,6 +1433,11 @@ export function Intelligence({ instrument, candles }: ScreenProps) {
             <button
               className="plan-order"
               disabled={!r.valid || instrument.symbol === "SPX"}
+              title={
+                instrument.symbol === "SPX"
+                  ? "SPX is an index. Paper orders require a futures contract."
+                  : undefined
+              }
               onClick={() =>
                 s.place({
                   type: "Limit",
@@ -1506,6 +1708,14 @@ function Journal({ instrument, candles }: ScreenProps) {
                   {entries.map((e) => (
                     <tr
                       key={e.id}
+                      tabIndex={0}
+                      onKeyDown={(event) => {
+                        if (event.key === "Enter" || event.key === " ") {
+                          event.preventDefault();
+                          setSelected(e.id);
+                        }
+                      }}
+                      aria-label={`Review ${e.symbol} ${e.direction} journal entry`}
                       className={selected === e.id ? "selected" : ""}
                       onClick={() => setSelected(e.id)}
                     >

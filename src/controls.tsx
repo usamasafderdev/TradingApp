@@ -59,15 +59,43 @@ export function MarketControls({ openSettings }: { openSettings: () => void }) {
           className="resume-market"
           onClick={() => {
             if (s.resumeMode === "live") s.setMode("live");
-            else s.set({ mode: "replay", playing: true });
+            else {
+              if (s.cursor >= 330) s.seek(1);
+              s.set({ mode: "replay", playing: true });
+            }
           }}
         >
           <Play size={12} />
           Resume
         </button>
       )}
-      {s.mode==='replay'&&<button aria-label={s.playing?'Pause market playback':'Play market playback'} onClick={()=>{if(s.cursor>=330)s.seek(1);s.set({playing:!s.playing,mode:'replay',liveTick:13});}}>{s.playing?<Pause size={12}/>:<Play size={12}/>} {s.playing?'Pause':'Play'}</button>}
-      <button className="icon-button" title="Reset market to the midday sample; account history is retained" aria-label="Reset market" onClick={()=>{const live=s.mode==='live';s.seek(180);s.set({notice:'Market reset · account history retained'});if(live)s.setMode('live');}}><RotateCcw size={13}/></button>
+      {s.mode === "replay" && (
+        <button
+          aria-label={
+            s.playing ? "Pause market playback" : "Play market playback"
+          }
+          onClick={() => {
+            if (s.cursor >= 330) s.seek(1);
+            s.set({ playing: !s.playing, mode: "replay", liveTick: 13 });
+          }}
+        >
+          {s.playing ? <Pause size={12} /> : <Play size={12} />}{" "}
+          {s.playing ? "Pause" : "Play"}
+        </button>
+      )}
+      <button
+        className="icon-button"
+        title="Reset market to the midday sample; account history is retained"
+        aria-label="Reset market"
+        onClick={() => {
+          const live = s.mode === "live";
+          s.seek(180);
+          s.set({ notice: "Market reset · account history retained" });
+          if (live) s.setMode("live");
+        }}
+      >
+        <RotateCcw size={13} />
+      </button>
       <span
         className={`account-mode badge ${s.accountMode === "sample" ? "gold" : "cyan"}`}
       >
@@ -120,7 +148,11 @@ export function MarketControls({ openSettings }: { openSettings: () => void }) {
         <button
           className="start-guide"
           onClick={() =>
-            s.guideStep === null ? s.startGuide() : s.guideStep===10?s.exitGuide():s.nextGuide()
+            s.guideStep === null
+              ? s.startGuide()
+              : s.guideStep === 10
+                ? s.exitGuide()
+                : s.nextGuide()
           }
         >
           <Play size={13} />

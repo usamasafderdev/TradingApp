@@ -52,6 +52,7 @@ const screens: { name: Screen; icon: typeof TrendingUp }[] = [
   { name: "Intelligence", icon: Sparkles },
 ];
 export default function App() {
+  const routeReady = useRef(false);
   const s = useMarket(),
     [modal, setModal] = useState<
       "search" | "settings" | "notifications" | "user" | null
@@ -71,6 +72,59 @@ export default function App() {
       () => optionsChain(instrument, last.close, s.expiry),
       [instrument, last.close, s.expiry],
     );
+  useEffect(() => {
+    const readRoute = () => {
+      const route = window.location.hash.slice(1);
+      const found = screens.find(
+        (item) => item.name.toLowerCase().replace(/[^a-z]+/g, "-") === route,
+      );
+      if (found)
+        useMarket
+          .getState()
+          .set({ screen: found.name, chartFullscreen: false });
+    };
+    readRoute();
+    window.addEventListener("hashchange", readRoute);
+    return () => window.removeEventListener("hashchange", readRoute);
+  }, []);
+  useEffect(() => {
+    if (!routeReady.current) {
+      routeReady.current = true;
+      return;
+    }
+    const hash = s.screen.toLowerCase().replace(/[^a-z]+/g, "-");
+    if (window.location.hash !== `#${hash}`)
+      window.history.replaceState(null, "", `#${hash}`);
+  }, [s.screen]);
+  useEffect(() => {
+    if (!modal) return;
+    const previous = document.activeElement as HTMLElement | null;
+    const dialog = document.querySelector<HTMLElement>(".modal");
+    const trap = (e: KeyboardEvent) => {
+      if (e.key !== "Tab" || !dialog) return;
+      const controls = [
+        ...dialog.querySelectorAll<HTMLElement>(
+          'button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex="0"]',
+        ),
+      ];
+      const first = controls[0],
+        last = controls.at(-1);
+      if (e.shiftKey && document.activeElement === first) {
+        e.preventDefault();
+        last?.focus();
+      } else if (!e.shiftKey && document.activeElement === last) {
+        e.preventDefault();
+        first?.focus();
+      }
+    };
+    if (modal !== "search")
+      dialog?.querySelector<HTMLElement>("button")?.focus();
+    document.addEventListener("keydown", trap);
+    return () => {
+      document.removeEventListener("keydown", trap);
+      previous?.focus();
+    };
+  }, [modal]);
   useEffect(() => {
     if (!s.playing) return;
     const timer = setInterval(
@@ -255,7 +309,9 @@ export default function App() {
                 <strong>{chain.length ? chain[6].iv.toFixed(1) : "N/A"}</strong>
               </div>
               <div>
-                <span>IV Rank</span>
+                <span title="Illustrative volatility rank fixture, not live analytics">
+                  IV Rank · sample
+                </span>
                 <strong>{chain.length ? "42%" : "N/A"}</strong>
               </div>
               <div>

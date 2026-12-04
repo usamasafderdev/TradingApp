@@ -168,7 +168,7 @@ export default function FootprintWorkspace({
                 className="footprint-matrix"
                 style={{
                   gridTemplateColumns: `74px repeat(${visible.length}, minmax(92px,1fr))`,
-                  minHeight: `${prices.length * 22 + 60}px`,
+                  minHeight: `${prices.length * 19 + 46}px`,
                 }}
               >
                 <div className="footprint-price-axis">

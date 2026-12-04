@@ -39,21 +39,22 @@ export function Toggle({
   label,
   checked,
   onChange,
-  disabled=false,
+  disabled = false,
   title,
 }: {
   label: string;
   checked: boolean;
   onChange: () => void;
-  disabled?:boolean;
-  title?:string;
+  disabled?: boolean;
+  title?: string;
 }) {
   return (
     <button
       className={`toggle ${checked ? "checked" : ""}`}
       onClick={onChange}
       aria-pressed={checked}
-      disabled={disabled} title={title}
+      disabled={disabled}
+      title={title}
     >
       <span className="checkbox">{checked && <Check size={11} />}</span>
       {label}
@@ -168,14 +169,28 @@ export function ChartToolbar({
         </button>
         <Toggle
           label="Gamma Levels"
-          disabled={!instruments.find(i=>i.symbol===s.symbol)?.options} title={!instruments.find(i=>i.symbol===s.symbol)?.options?'Options analytics are unavailable for this instrument':undefined}
-          checked={s.gamma}
+          disabled={!instruments.find((i) => i.symbol === s.symbol)?.options}
+          title={
+            !instruments.find((i) => i.symbol === s.symbol)?.options
+              ? "Options analytics are unavailable for this instrument"
+              : undefined
+          }
+          checked={
+            s.gamma && !!instruments.find((i) => i.symbol === s.symbol)?.options
+          }
           onChange={() => s.set({ gamma: !s.gamma })}
         />
         <Toggle
           label="Option Walls"
-          disabled={!instruments.find(i=>i.symbol===s.symbol)?.options} title={!instruments.find(i=>i.symbol===s.symbol)?.options?'Options analytics are unavailable for this instrument':undefined}
-          checked={s.walls}
+          disabled={!instruments.find((i) => i.symbol === s.symbol)?.options}
+          title={
+            !instruments.find((i) => i.symbol === s.symbol)?.options
+              ? "Options analytics are unavailable for this instrument"
+              : undefined
+          }
+          checked={
+            s.walls && !!instruments.find((i) => i.symbol === s.symbol)?.options
+          }
           onChange={() => s.set({ walls: !s.walls })}
         />
         <Toggle
@@ -308,11 +323,18 @@ export function OrderPanel({
       price: type === "Market" ? price : limit,
       stop: stop ? Number(stop) : undefined,
       target: target ? Number(target) : undefined,
+      reduceOnly: reduce,
+      postOnly: post,
     });
   };
   if (small)
     return (
       <>
+        {instrument.symbol === "SPX" && (
+          <div className="demo-caption">
+            SPX is an index. Select a futures contract to paper trade.
+          </div>
+        )}
         <div className="quick-orders">
           <button
             className="buy-button"
@@ -465,7 +487,8 @@ export function OrderPanel({
                 </button>
                 <button
                   title="Increase quantity"
-                  onClick={() => setQty(qty + 1)}
+                  disabled={qty >= 1000}
+                  onClick={() => setQty(Math.min(1000, qty + 1))}
                 >
                   <Plus size={13} />
                 </button>
@@ -484,7 +507,7 @@ export function OrderPanel({
               </label>
             )}
             <label className="form-row">
-              Time in Force<span className="field-static">Session</span>
+              Time in Force<span className="field-static">GTC · local</span>
             </label>
             {tab === "Bracket" && (
               <>
@@ -568,8 +591,8 @@ export function OrderPanel({
             }
           />
           <Metric label="Realized" value={`$${fmt(s.realized)}`} />
-          <Metric label="Balance" value={`$${fmt(accountTotals(s).balance)}`}/>
-          <Metric label="Equity" value={`$${fmt(accountTotals(s).equity)}`}/>
+          <Metric label="Balance" value={`$${fmt(accountTotals(s).balance)}`} />
+          <Metric label="Equity" value={`$${fmt(accountTotals(s).equity)}`} />
         </div>
         {position && (
           <>
