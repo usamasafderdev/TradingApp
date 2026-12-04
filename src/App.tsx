@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
-  Activity,
   BarChart3,
   Bell,
   ChartCandlestick,
@@ -15,13 +14,17 @@ import {
   Sparkles,
   TrendingUp,
   User,
-  Volume2,
-  Waves,
   X,
 } from "lucide-react";
 import { useMarket } from "./store";
 import type { Screen } from "./store";
-import { compact, fmt, instruments, optionsChain, session } from "./market";
+import {
+  compact,
+  fmt,
+  instruments,
+  optionsChain,
+  marketCandles,
+} from "./market";
 import {
   GammaOptions,
   Intelligence,
@@ -31,6 +34,15 @@ import {
   Terminal,
 } from "./screens";
 import { InfoTip, Metric, Select, Toggle, Watchlist } from "./ui";
+import {
+  AccountSummary,
+  GuidedDemo,
+  MarketControls,
+  NotificationCenter,
+  ResizeHandle,
+  WorkspacePreferences,
+  layoutStyle,
+} from "./controls";
 const screens: { name: Screen; icon: typeof TrendingUp }[] = [
   { name: "Terminal", icon: TrendingUp },
   { name: "Gamma & Options", icon: Layers },
@@ -49,24 +61,28 @@ export default function App() {
   const inputRef = useRef<HTMLInputElement>(null),
     instrument = instruments.find((i) => i.symbol === s.symbol)!;
   const candles = useMemo(
-    () => session(s.symbol, s.day).slice(0, s.cursor),
-    [s.symbol, s.day, s.cursor],
+    () => marketCandles(s.symbol, s.day, s.cursor, s.liveTick),
+    [s.symbol, s.day, s.cursor, s.liveTick],
   );
   const last = candles.at(-1)!,
     first = candles[0],
     change = last.close - first.open,
     chain = useMemo(
-      () => optionsChain(instrument, last.close, 0),
-      [instrument, last.close],
+      () => optionsChain(instrument, last.close, s.expiry),
+      [instrument, last.close, s.expiry],
     );
   useEffect(() => {
     if (!s.playing) return;
     const timer = setInterval(
-      () => useMarket.getState().advance(),
-      1000 / s.speed,
+      () => {
+        const state = useMarket.getState();
+        if (state.mode === "live") state.advanceLive();
+        else state.advance();
+      },
+      s.mode === "live" ? s.liveInterval : 1000 / s.speed,
     );
     return () => clearInterval(timer);
-  }, [s.playing, s.speed]);
+  }, [s.playing, s.speed, s.mode, s.liveInterval]);
   useEffect(() => {
     if (!s.notice) return;
     const t = setTimeout(() => s.set({ notice: "" }), 4500);
@@ -78,7 +94,10 @@ export default function App() {
         e.preventDefault();
         setModal("search");
       }
-      if (e.key === "Escape") setModal(null);
+      if (e.key === "Escape") {
+        setModal(null);
+        useMarket.getState().set({ chartFullscreen: false });
+      }
     };
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
@@ -114,7 +133,10 @@ export default function App() {
   };
   const props = { instrument, candles };
   return (
-    <div className={`app ${s.compact ? "compact-density" : ""}`}>
+    <div
+      className={`app ${s.compact ? "compact-density" : ""} ${s.guideStep !== null ? "guide-running" : ""}`}
+      style={layoutStyle(s.layout)}
+    >
       <header className="app-header">
         <a
           className="brand"
@@ -160,7 +182,7 @@ export default function App() {
             className="notification-button"
           >
             <Bell size={19} />
-            {s.orders.some((o) => o.status === "Working") && <i />}
+            {s.notifications.some((n) => !n.read) && <i />}
           </button>
           <button aria-label="Settings" onClick={() => setModal("settings")}>
             <Settings size={19} />
@@ -174,10 +196,17 @@ export default function App() {
           </button>
         </div>
       </header>
+      <MarketControls openSettings={() => setModal("settings")} />
+      <GuidedDemo />
       <div
         className={`app-layout ${s.screen === "Terminal" ? "with-watchlist" : ""}`}
       >
-        {s.screen === "Terminal" && <Watchlist />}
+        {s.screen === "Terminal" && s.layout.watchlist && (
+          <>
+            <Watchlist />
+            <ResizeHandle field="watchWidth" />
+          </>
+        )}
         <main className="workspace">
           <section className="instrument-bar">
             <div className="instrument-picker">
@@ -270,8 +299,18 @@ export default function App() {
         <span>
           <ShieldCheck size={11} /> Paper environment · No real money{" "}
           <span className="status-separator">|</span>{" "}
-          {s.playing ? "REPLAY RUNNING" : "SESSION REPLAY"} ·{" "}
-          {new Date(last.time * 1000).toISOString().slice(11, 19)} UTC
+          {s.mode === "live"
+            ? "SIMULATED LIVE"
+            : s.mode === "replay"
+              ? s.playing
+                ? "REPLAY RUNNING"
+                : "REPLAY READY"
+              : "MARKET PAUSED"}{" "}
+          ·{" "}
+          {new Date(last.trades.at(-1)!.time * 1000)
+            .toISOString()
+            .slice(11, 19)}{" "}
+          UTC
         </span>
         <span>
           MARKET FUSION <b>v1.0</b>
@@ -347,7 +386,14 @@ export default function App() {
                         <b>{i.symbol}</b>
                         <span>{i.name}</span>
                         <strong className="positive">
-                          {fmt(session(i.symbol, s.day)[s.cursor - 1].close)}
+                          {fmt(
+                            marketCandles(
+                              i.symbol,
+                              s.day,
+                              s.cursor,
+                              s.liveTick,
+                            ).at(-1)!.close,
+                          )}
                         </strong>
                         <span className="badge">
                           {i.symbol === "SPX" ? "INDEX" : "FUTURES"}
@@ -384,6 +430,7 @@ export default function App() {
                     onChange={() => s.set({ compact: !s.compact })}
                   />
                 </div>
+                <WorkspacePreferences />
                 <div className="settings-group">
                   <h4>Local account data</h4>
                   <p>
@@ -419,41 +466,7 @@ export default function App() {
                 </div>
               </>
             ) : modal === "notifications" ? (
-              <>
-                <div className="activity-item">
-                  <Activity size={18} className="cyan" />
-                  <div>
-                    <b>Simulation engine ready</b>
-                    <p>
-                      Market data is generated locally. No broker or external
-                      data connection is active.
-                    </p>
-                  </div>
-                </div>
-                {s.orders.length ? (
-                  s.orders.slice(0, 6).map((o) => (
-                    <div className="activity-item" key={o.id}>
-                      <Volume2 size={17} />
-                      <div>
-                        <b>
-                          {o.side} {o.qty} {o.symbol} · {o.status}
-                        </b>
-                        <p>
-                          {o.type} @ {fmt(o.price)}
-                        </p>
-                      </div>
-                    </div>
-                  ))
-                ) : (
-                  <div className="activity-item">
-                    <Waves size={18} />
-                    <div>
-                      <b>No executions yet</b>
-                      <p>Paper trading activity will appear here.</p>
-                    </div>
-                  </div>
-                )}
-              </>
+              <NotificationCenter />
             ) : (
               <>
                 <div className="account-intro">
@@ -464,8 +477,11 @@ export default function App() {
                     <h3>Demo Trader</h3>
                     <p>Professional workspace · Local profile</p>
                   </div>
-                  <span className="badge cyan">PAPER</span>
+                  <span className="badge cyan">
+                    {s.accountMode.toUpperCase()}
+                  </span>
                 </div>
+                <AccountSummary />
                 <Metric label="Environment" value="Simulated" tone="cyan" />
                 <Metric label="Open positions" value={s.positions.length} />
                 <Metric label="Realized P&L" value={`$${fmt(s.realized)}`} />

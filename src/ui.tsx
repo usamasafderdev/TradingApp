@@ -1,7 +1,16 @@
 import type { ReactNode } from "react";
-import { Check, ChevronDown, Info, Maximize2, Minus, Plus } from "lucide-react";
-import { useMarket } from "./store";
-import { fmt, instruments, session } from "./market";
+import {
+  Check,
+  ChevronDown,
+  Info,
+  Maximize2,
+  Minimize2,
+  RotateCcw,
+  Minus,
+  Plus,
+} from "lucide-react";
+import { accountTotals, useMarket } from "./store";
+import { fmt, instruments, marketCandles } from "./market";
 import type { Candle, Instrument } from "./market";
 export function Panel({
   title,
@@ -30,16 +39,21 @@ export function Toggle({
   label,
   checked,
   onChange,
+  disabled=false,
+  title,
 }: {
   label: string;
   checked: boolean;
   onChange: () => void;
+  disabled?:boolean;
+  title?:string;
 }) {
   return (
     <button
       className={`toggle ${checked ? "checked" : ""}`}
       onClick={onChange}
       aria-pressed={checked}
+      disabled={disabled} title={title}
     >
       <span className="checkbox">{checked && <Check size={11} />}</span>
       {label}
@@ -154,11 +168,13 @@ export function ChartToolbar({
         </button>
         <Toggle
           label="Gamma Levels"
+          disabled={!instruments.find(i=>i.symbol===s.symbol)?.options} title={!instruments.find(i=>i.symbol===s.symbol)?.options?'Options analytics are unavailable for this instrument':undefined}
           checked={s.gamma}
           onChange={() => s.set({ gamma: !s.gamma })}
         />
         <Toggle
           label="Option Walls"
+          disabled={!instruments.find(i=>i.symbol===s.symbol)?.options} title={!instruments.find(i=>i.symbol===s.symbol)?.options?'Options analytics are unavailable for this instrument':undefined}
           checked={s.walls}
           onChange={() => s.set({ walls: !s.walls })}
         />
@@ -172,10 +188,26 @@ export function ChartToolbar({
           onClick={onReset}
           title="Reset chart zoom and drawings"
         >
-          <Maximize2 size={15} />
+          <RotateCcw size={15} />
         </button>
+        <FullscreenButton />
       </div>
     </div>
+  );
+}
+export function FullscreenButton() {
+  const s = useMarket();
+  return (
+    <button
+      className="icon-button"
+      title={s.chartFullscreen ? "Exit fullscreen chart" : "Fullscreen chart"}
+      aria-label={
+        s.chartFullscreen ? "Exit fullscreen chart" : "Fullscreen chart"
+      }
+      onClick={() => s.set({ chartFullscreen: !s.chartFullscreen })}
+    >
+      {s.chartFullscreen ? <Minimize2 size={15} /> : <Maximize2 size={15} />}
+    </button>
   );
 }
 import { useState as ReactUseState } from "react";
@@ -345,7 +377,10 @@ export function OrderPanel({
   return (
     <aside className="trading-sidebar">
       <Panel className="order-panel">
-        <div className="paper-label">
+        <div
+          className="paper-label"
+          title="Simulation only; no broker connection"
+        >
           ▷ &nbsp; Paper Trading <span>⌄</span>
         </div>
         <div className="tab-row">
@@ -533,6 +568,8 @@ export function OrderPanel({
             }
           />
           <Metric label="Realized" value={`$${fmt(s.realized)}`} />
+          <Metric label="Balance" value={`$${fmt(accountTotals(s).balance)}`}/>
+          <Metric label="Equity" value={`$${fmt(accountTotals(s).equity)}`}/>
         </div>
         {position && (
           <>
@@ -542,8 +579,8 @@ export function OrderPanel({
                 placeholder="Stop price"
                 type="number"
                 step={instrument.tick}
-                value={position.stop ?? ""}
-                onChange={(e) =>
+                defaultValue={position.stop ?? ""}
+                onBlur={(e) =>
                   s.protect(
                     instrument.symbol,
                     e.target.value ? Number(e.target.value) : undefined,
@@ -556,8 +593,8 @@ export function OrderPanel({
                 placeholder="Target price"
                 type="number"
                 step={instrument.tick}
-                value={position.target ?? ""}
-                onChange={(e) =>
+                defaultValue={position.target ?? ""}
+                onBlur={(e) =>
                   s.protect(
                     instrument.symbol,
                     position.stop,
@@ -609,8 +646,8 @@ export function Watchlist() {
           `${i.symbol} ${i.name}`.toLowerCase().includes(query.toLowerCase()),
         )
         .map((i) => {
-          const data = session(i.symbol, s.day),
-            p = data[s.cursor - 1].close,
+          const data = marketCandles(i.symbol, s.day, s.cursor, s.liveTick),
+            p = data.at(-1)!.close,
             change = (p / data[0].open - 1) * 100;
           return (
             <button

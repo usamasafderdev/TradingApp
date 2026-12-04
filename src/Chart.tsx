@@ -24,6 +24,7 @@ import {
   profileLevels,
   volumeProfile,
   vwap,
+  tpoProfile,
 } from "./market";
 import type { Candle, Instrument } from "./market";
 import { useMarket } from "./store";
@@ -45,6 +46,8 @@ type Props = {
   anchor?: boolean;
   onPlan?: (price: number) => void;
   selectedLevel?: number;
+  anchorTime?: number;
+  tpo?: boolean;
 };
 export default function Chart({
   candles,
@@ -64,6 +67,8 @@ export default function Chart({
   anchor = false,
   onPlan,
   selectedLevel,
+  anchorTime,
+  tpo = false,
 }: Props) {
   const host = useRef<HTMLDivElement>(null),
     canvas = useRef<HTMLCanvasElement>(null),
@@ -78,6 +83,12 @@ export default function Chart({
       quantity: number;
     } | null>(null);
   const { timeframe, gamma, walls, showVwap, volume, cvd, crosshair } = state;
+  const manualView = useRef(false);
+  useEffect(() => {
+    const panel = host.current?.closest(".panel");
+    panel?.classList.toggle("chart-fullscreen", state.chartFullscreen);
+    return () => panel?.classList.remove("chart-fullscreen");
+  }, [state.chartFullscreen]);
   const savedDrawings = useRef<
     { price: number; color: string; title: string }[]
   >([]);
@@ -96,15 +107,18 @@ export default function Chart({
       savedDrawings.current = [];
       drawingIdentity.current = identity;
     }
-    const rangeKey = `${instrument.symbol}-${timeframe}-${candles.length}-${mode}-${resetKey}`;
+    const rangeKey = `${instrument.symbol}-${timeframe}-${candles[0].time}-${mode}-${resetKey}-${state.chartReset}`;
+    if (savedRange.current.key !== rangeKey) manualView.current = false;
     const container = host.current;
     let active = true;
     const chart = createChart(container, {
-      autoSize: true,
+      autoSize: false,
+      width: container.clientWidth,
+      height: container.clientHeight,
       layout: {
         background: { type: ColorType.Solid, color: "#06111d" },
         textColor: "#91a5b8",
-        fontSize: 11,
+        fontSize: 12,
         fontFamily: "Inter, Segoe UI, sans-serif",
         panes: { separatorColor: "#203445", separatorHoverColor: "#00dce5" },
       },
@@ -117,7 +131,7 @@ export default function Chart({
         borderColor: "#203445",
         timeVisible: true,
         secondsVisible: false,
-        rightOffset: 4,
+        rightOffset: 1,
         barSpacing: 9,
       },
       crosshair: {
@@ -130,7 +144,7 @@ export default function Chart({
       handleScroll: true,
       handleScale: true,
     });
-    const l = levels(instrument),
+    const l = levels(instrument, data.at(-1)!.close, state.expiry),
       scale = instrument.base / 6051.25;
     api.current = chart;
     const series = chart.addSeries(CandlestickSeries, {
@@ -169,6 +183,9 @@ export default function Chart({
         };
       },
     });
+    series
+      .priceScale()
+      .applyOptions({ scaleMargins: { top: 0.08, bottom: 0.08 } });
     priceSeries.current = series;
     series.setData(data.map((c) => ({ ...c, time: c.time as Time })));
     const annotations: { price: number; color: string; title: string }[] = [];
@@ -179,13 +196,23 @@ export default function Chart({
         color,
         lineWidth: 1,
         lineStyle: LineStyle.Dashed,
-        axisLabelVisible: true,
+        axisLabelVisible:
+          Math.abs(price - data.at(-1)!.close) > instrument.tick * 0.6 &&
+          !annotations
+            .slice(0, -1)
+            .some((a) => Math.abs(a.price - price) < instrument.tick * 0.6),
         title: "",
       });
     };
     if (mode === "profile") {
       const p = profileLevels(
-        anchor ? candles.slice(Math.floor(candles.length / 2)) : candles,
+        anchor
+          ? candles.filter(
+              (c) =>
+                c.time >=
+                (anchorTime ?? candles[Math.floor(candles.length / 2)].time),
+            )
+          : candles,
         instrument,
       );
       priceLine(p.vah, "#00dce5", "VAH");
@@ -265,9 +292,20 @@ export default function Chart({
       line.setData(data.map((c) => ({ time: c.time as Time, value: c.cvd })));
       chart.panes()[volume ? 2 : 1].setHeight(72);
     }
-    if (savedRange.current.key === rangeKey && savedRange.current.range)
+    const fit = () =>
+      chart
+        .timeScale()
+        .setVisibleLogicalRange({
+          from: -0.5,
+          to: Math.max(1, data.length - 0.5) + 0.8,
+        });
+    if (
+      manualView.current &&
+      savedRange.current.key === rangeKey &&
+      savedRange.current.range
+    )
       chart.timeScale().setVisibleLogicalRange(savedRange.current.range);
-    else chart.timeScale().fitContent();
+    else fit();
     chart.subscribeCrosshairMove((p) => {
       const found = data.find((c) => c.time === p.time);
       setHover(found || null);
@@ -285,7 +323,7 @@ export default function Chart({
           const row = liquidityBook(
             instrument,
             found.close,
-            found.time,
+            found.trades.at(-1)!.time,
             min,
             max,
             step,
@@ -343,7 +381,7 @@ export default function Chart({
             const snapshot = liquidityBook(
               instrument,
               c.close,
-              c.time,
+              c.trades.at(-1)!.time,
               min,
               max,
               step,
@@ -352,7 +390,10 @@ export default function Chart({
               const p = row.price,
                 y = series.priceToCoordinate(p);
               if (y === null) continue;
-              const intensity = Math.min(1, (row.bid + row.ask) / 22000);
+              const intensity = Math.min(
+                1,
+                (row.bid + row.ask) / ((2100 * step) / instrument.tick),
+              );
               const yn = series.priceToCoordinate(p + step);
               ctx.fillStyle =
                 intensity > 0.72
@@ -369,17 +410,21 @@ export default function Chart({
             const x = chart.timeScale().timeToCoordinate(c.time as Time),
               y = series.priceToCoordinate(c.close);
             if (x === null || y === null) continue;
-            ctx.beginPath();
-            ctx.arc(
-              x,
-              y,
-              Math.min(12, 2 + Math.sqrt(c.volume) / 30) * bubbleSize,
-              0,
-              Math.PI * 2,
-            );
-            ctx.fillStyle =
-              c.delta >= 0 ? "rgba(0,230,143,.62)" : "rgba(255,64,85,.65)";
-            ctx.fill();
+            for (const [quantity, color, shift] of [
+              [c.buy, "rgba(0,230,143,.56)", -2],
+              [c.sell, "rgba(255,64,85,.52)", 2],
+            ] as const) {
+              ctx.beginPath();
+              ctx.arc(
+                x + shift,
+                y,
+                Math.min(13, 1 + Math.sqrt(quantity) / 22) * bubbleSize,
+                0,
+                Math.PI * 2,
+              );
+              ctx.fillStyle = color;
+              ctx.fill();
+            }
           }
         if (absorption) {
           for (const c of data.filter(
@@ -395,7 +440,14 @@ export default function Chart({
       }
       if (mode === "profile") {
         const profile = volumeProfile(
-            anchor ? candles.slice(Math.floor(candles.length / 2)) : candles,
+            anchor
+              ? candles.filter(
+                  (c) =>
+                    c.time >=
+                    (anchorTime ??
+                      candles[Math.floor(candles.length / 2)].time),
+                )
+              : candles,
             instrument,
           ),
           max = Math.max(...profile.map((p) => p.volume));
@@ -414,8 +466,8 @@ export default function Chart({
           const y = series.priceToCoordinate(p.price),
             next = series.priceToCoordinate(p.price + step);
           if (y === null) continue;
-          const w = (p.volume / max) * plotWidth * 0.28;
-          ctx.fillStyle = "rgba(16,143,230,.58)";
+          const w = (p.volume / max) * plotWidth * 0.19;
+          ctx.fillStyle = "rgba(16,143,230,.28)";
           ctx.fillRect(
             plotWidth - w,
             y,
@@ -423,6 +475,28 @@ export default function Chart({
             Math.max(2, Math.abs((next ?? y + 5) - y) - 1),
           );
         }
+        if (tpo)
+          for (const row of tpoProfile(
+            anchor
+              ? candles.filter(
+                  (c) =>
+                    c.time >=
+                    (anchorTime ??
+                      candles[Math.floor(candles.length / 2)].time),
+                )
+              : candles,
+            instrument,
+          )) {
+            const y = series.priceToCoordinate(row.price);
+            if (y === null) continue;
+            ctx.font = "10px monospace";
+            ctx.fillStyle = "#7acbff";
+            ctx.fillText(
+              row.letters,
+              plotWidth - Math.min(140, row.letters.length * 7) - 8,
+              y - 2,
+            );
+          }
       }
       if (
         mode === "plan" &&
@@ -448,6 +522,7 @@ export default function Chart({
           );
         }
       }
+      const occupied: { x: number; y: number }[] = [];
       for (const a of annotations) {
         const y = series.priceToCoordinate(a.price);
         if (y === null || y < 35 || y > chartHeight - 10) continue;
@@ -459,25 +534,51 @@ export default function Chart({
           mode === "plan" && ["Entry", "Stop", "Target"].includes(a.title)
             ? plotWidth * 0.73
             : 16;
+        let labelY: number = y;
+        while (
+          occupied.some(
+            (p) => Math.abs(p.x - x) < 10 && Math.abs(p.y - labelY) < 26,
+          )
+        )
+          labelY += 26;
+        labelY = Math.min(chartHeight - 15, labelY);
+        occupied.push({ x, y: labelY });
         ctx.fillStyle = "#081b26";
         ctx.strokeStyle = a.color;
         ctx.lineWidth = 1;
         ctx.beginPath();
-        ctx.roundRect(x, y - 12, boxWidth, 24, 4);
+        ctx.roundRect(x, labelY - 12, boxWidth, 24, 4);
         ctx.fill();
         ctx.stroke();
         ctx.fillStyle = a.color;
-        ctx.fillText(text, x + 9, y + 4);
+        ctx.fillText(text, x + 9, labelY + 4);
       }
       ctx.restore();
     };
     chart.timeScale().subscribeVisibleLogicalRangeChange(draw);
-    const observer = new ResizeObserver(() => requestAnimationFrame(draw));
+    const observer = new ResizeObserver(() => {
+      if (!active) return;
+      chart.resize(container.clientWidth, container.clientHeight);
+      if (!manualView.current) fit();
+      requestAnimationFrame(draw);
+    });
     observer.observe(container);
     const timer = window.setTimeout(draw, 100);
     document.fonts.ready.then(() => {
       if (active) draw();
     });
+    const interact = () => {
+      manualView.current = true;
+      requestAnimationFrame(draw);
+    };
+    const drag = (e: PointerEvent) => {
+      if (e.buttons) {
+        manualView.current = true;
+        requestAnimationFrame(draw);
+      }
+    };
+    container.addEventListener("wheel", interact, { passive: true });
+    container.addEventListener("pointermove", drag);
     const click = (p: { point?: { y: number } }) => {
       if (!p.point) return;
       const price = series.coordinateToPrice(p.point.y);
@@ -503,6 +604,8 @@ export default function Chart({
       };
       clearTimeout(timer);
       observer.disconnect();
+      container.removeEventListener("wheel", interact);
+      container.removeEventListener("pointermove", drag);
       chart.remove();
       api.current = null;
     };
@@ -530,6 +633,10 @@ export default function Chart({
     resetKey,
     anchor,
     selectedLevel,
+    anchorTime,
+    tpo,
+    state.expiry,
+    state.chartReset,
   ]);
   return (
     <div className={`chart-container ${mode}`}>

@@ -108,7 +108,14 @@ export function rng(seed: number) {
   };
 }
 export function generateSession(instrument: Instrument, day = 0): Candle[] {
-  const random = rng(125 + day);
+  const family =
+    instrument.symbol === "MES"
+      ? "ES"
+      : instrument.symbol === "MNQ"
+        ? "NQ"
+        : instrument.symbol;
+  const seed = [...family].reduce((sum, c) => sum + c.charCodeAt(0), 0);
+  const random = rng(125 + day + seed);
   const scale = instrument.base / 6051.25;
   const tick = instrument.tick;
   const anchors = [
@@ -116,17 +123,35 @@ export function generateSession(instrument: Instrument, day = 0): Candle[] {
     6031, 6015, 6028, 6022, 6040, 6033, 6041, 6053, 6055, 6045, 6054, 6050,
     6051.25,
   ];
-  let previous = roundTick(anchors[0] * scale, tick),
+  const direction =
+    family === "CL"
+      ? -0.65
+      : family === "GC"
+        ? 0.42
+        : family === "RTY"
+          ? 1.28
+          : family === "YM"
+            ? 0.72
+            : family === "NQ"
+              ? 1.6
+              : 1;
+  const path = (value: number, index: number) =>
+    instrument.base +
+    (value - 6051.25) * scale * direction +
+    Math.sin(index * 0.043 + seed) * scale * (family === "ES" ? 0 : 4);
+  let previous = roundTick(path(anchors[0], 0), tick),
     cvd = 0;
   return Array.from({ length: 330 }, (_, i) => {
     const pos = (i / 329) * (anchors.length - 1),
       a = Math.floor(pos),
       b = Math.min(a + 1, anchors.length - 1);
     const target = roundTick(
-      (anchors[a] +
-        (anchors[b] - anchors[a]) * (pos - a) +
-        (i === 329 ? 0 : (random() - 0.5) * 4)) *
-        scale,
+      path(
+        anchors[a] +
+          (anchors[b] - anchors[a]) * (pos - a) +
+          (i === 329 ? 0 : (random() - 0.5) * 4),
+        i,
+      ),
       tick,
     );
     const prices = [
@@ -180,7 +205,7 @@ export function generateSession(instrument: Instrument, day = 0): Candle[] {
   });
 }
 const cache = new Map<string, Candle[]>();
-export function session(symbol: string, day = 0) {
+export function session(symbol: string, day = 0, count = 330) {
   const key = `${symbol}-${day}`;
   if (!cache.has(key))
     cache.set(
@@ -190,7 +215,84 @@ export function session(symbol: string, day = 0) {
         day,
       ),
     );
-  return cache.get(key)!;
+  const data = cache.get(key)!,
+    instrument = instruments.find((i) => i.symbol === symbol)!;
+  while (data.length < count) {
+    const index = data.length,
+      previous = data.at(-1)!,
+      random = rng(
+        index * 997 +
+          day * 131 +
+          [...symbol].reduce((s, c) => s + c.charCodeAt(0), 0),
+      );
+    const scale = instrument.base / 6051.25,
+      time = previous.time + 60;
+    let price = previous.close;
+    const trades: Trade[] = Array.from({ length: 13 }, (_, j) => {
+      price = roundTick(
+        price + (random() - 0.48) * scale * 1.6,
+        instrument.tick,
+      );
+      return {
+        time: time + j * 4,
+        price,
+        size: 20 + Math.floor(random() * 180),
+        side: random() > 0.49 ? "buy" : "sell",
+      };
+    });
+    trades[0].price = previous.close;
+    const buy = trades
+        .filter((t) => t.side === "buy")
+        .reduce((s, t) => s + t.size, 0),
+      sell = trades
+        .filter((t) => t.side === "sell")
+        .reduce((s, t) => s + t.size, 0);
+    data.push({
+      time,
+      open: previous.close,
+      close: trades.at(-1)!.price,
+      high: Math.max(...trades.map((t) => t.price)),
+      low: Math.min(...trades.map((t) => t.price)),
+      volume: buy + sell,
+      buy,
+      sell,
+      delta: buy - sell,
+      cvd: previous.cvd + buy - sell,
+      trades,
+    });
+  }
+  return data;
+}
+export function marketCandles(
+  symbol: string,
+  day: number,
+  cursor: number,
+  tradeCount = 13,
+): Candle[] {
+  const data = session(symbol, day, cursor),
+    visible = data.slice(0, Math.max(1, cursor));
+  if (tradeCount >= 13) return visible;
+  const full = visible.at(-1)!,
+    trades = full.trades.slice(0, Math.max(1, tradeCount));
+  const buy = trades
+      .filter((t) => t.side === "buy")
+      .reduce((s, t) => s + t.size, 0),
+    sell = trades
+      .filter((t) => t.side === "sell")
+      .reduce((s, t) => s + t.size, 0);
+  visible[visible.length - 1] = {
+    ...full,
+    trades,
+    close: trades.at(-1)!.price,
+    high: Math.max(...trades.map((t) => t.price)),
+    low: Math.min(...trades.map((t) => t.price)),
+    buy,
+    sell,
+    volume: buy + sell,
+    delta: buy - sell,
+    cvd: (visible.at(-2)?.cvd || 0) + buy - sell,
+  };
+  return visible;
 }
 export function aggregate(candles: Candle[], minutes: number): Candle[] {
   const out: Candle[] = [];
@@ -214,7 +316,27 @@ export function aggregate(candles: Candle[], minutes: number): Candle[] {
   }
   return out;
 }
-export function levels(instrument: Instrument) {
+export function levels(
+  instrument: Instrument,
+  spot = instrument.base,
+  expiry = 0,
+) {
+  if (instrument.options) {
+    const chain = optionsChain(instrument, spot, expiry),
+      ordered = [...chain].sort((a, b) => a.strike - b.strike);
+    const call = chain.reduce((a, b) => (b.coi > a.coi ? b : a)).strike,
+      put = chain.reduce((a, b) => (b.poi > a.poi ? b : a)).strike;
+    let flip = instrument.base;
+    for (let i = 1; i < ordered.length; i++) {
+      const a = ordered[i - 1],
+        b = ordered[i];
+      if (a.gex <= 0 && b.gex >= 0) {
+        flip = a.strike + ((b.strike - a.strike) * -a.gex) / (b.gex - a.gex);
+        break;
+      }
+    }
+    return { call, put, flip: roundTick(flip, instrument.tick) };
+  }
   const k = instrument.base / 6051.25;
   return {
     call: roundTick(6080 * k, instrument.tick),
@@ -223,12 +345,61 @@ export function levels(instrument: Instrument) {
   };
 }
 export function book(instrument: Instrument, price: number, time: number) {
-  const random = rng(Math.round(price / instrument.tick) + time);
   return Array.from({ length: 21 }, (_, i) => ({
     price: roundTick(price + (10 - i) * instrument.tick, instrument.tick),
-    bid: i >= 10 ? Math.floor(100 + random() * 750) : 0,
-    ask: i < 10 ? Math.floor(100 + random() * 750) : 0,
+    bid:
+      i >= 10
+        ? restingQuantity(
+            instrument,
+            price,
+            time,
+            roundTick(price + (10 - i) * instrument.tick, instrument.tick),
+          )
+        : 0,
+    ask:
+      i < 10
+        ? restingQuantity(
+            instrument,
+            price,
+            time,
+            roundTick(price + (10 - i) * instrument.tick, instrument.tick),
+          )
+        : 0,
   }));
+}
+function restingQuantity(
+  instrument: Instrument,
+  spot: number,
+  time: number,
+  level: number,
+) {
+  const minute = (time - 1773651600) / 60,
+    scale = instrument.base / 6051.25,
+    seed = Math.round(level / instrument.tick);
+  const random = rng(seed * 31 + Math.floor(time / 4));
+  let quantity =
+    18 +
+    random() * 45 +
+    450 *
+      Math.exp(-Math.abs(level - spot) / Math.max(instrument.tick, 4 * scale));
+  for (let j = 0; j < 7; j++) {
+    const epoch = Math.floor((minute + j * 17) / (32 + j * 7));
+    const center =
+      instrument.base +
+      (-48 +
+        j * 17 +
+        Math.sin(minute * 0.014 + j * 2) * 12 +
+        Math.sin(epoch * 1.7 + j) * 5) *
+        scale;
+    const life = 0.15 + 0.85 * Math.sin((minute + j * 13) / (22 + j * 4)) ** 2;
+    quantity +=
+      Math.exp(
+        -Math.pow((level - center) / (scale * (0.8 + (j % 3) * 0.5)), 2),
+      ) *
+      (900 + j * 160) *
+      life;
+  }
+  return Math.floor(quantity);
 }
 export function liquidityBook(
   instrument: Instrument,
@@ -238,42 +409,42 @@ export function liquidityBook(
   max: number,
   step: number,
 ) {
-  const random = rng(time),
-    l = levels(instrument),
-    near = book(instrument, price, time),
-    rows = [];
+  const rows = [];
   for (
     let p = roundTick(min, step);
     p <= max;
     p = Number((p + step).toFixed(4))
   ) {
-    const resting =
-      900 +
-      random() * 1600 +
-      [l.call, l.put, l.flip].reduce(
-        (sum, level, i) =>
-          sum +
-          Math.exp(-Math.pow((p - level) / (step * (i === 2 ? 1 : 1.6)), 2)) *
-            [24000, 22000, 11000][i] *
-            (0.65 + 0.35 * Math.sin(time / 350 + i) ** 2),
-        0,
-      );
-    const executedNear = near
-      .filter((b) => Math.abs(b.price - p) < step / 2)
-      .reduce((sum, b) => sum + b.bid + b.ask, 0);
-    const quantity = Math.floor(resting + executedNear);
+    let bid = 0,
+      ask = 0;
+    const start = roundTick(
+        p - step / 2 + instrument.tick / 2,
+        instrument.tick,
+      ),
+      ticks = Math.max(1, Math.round(step / instrument.tick));
+    for (let t = 0; t < ticks; t++) {
+      const level = roundTick(start + t * instrument.tick, instrument.tick),
+        quantity = restingQuantity(instrument, price, time, level);
+      if (level <= price) bid += quantity;
+      else ask += quantity;
+    }
     rows.push({
       price: p,
-      bid: p <= price ? quantity : 0,
-      ask: p > price ? quantity : 0,
+      bid,
+      ask,
     });
   }
   return rows;
 }
-export function footprint(candle: Candle, instrument: Instrument) {
+export function footprint(
+  candle: Candle,
+  instrument: Instrument,
+  priceStep?: number,
+) {
   const step =
+    priceStep ||
     instrument.tick *
-    Math.max(1, Math.ceil((candle.high - candle.low) / instrument.tick / 6));
+      Math.max(1, Math.ceil((candle.high - candle.low) / instrument.tick / 6));
   const rows = new Map<number, { price: number; bid: number; ask: number }>();
   for (const t of candle.trades) {
     const p = roundTick(t.price, step);
@@ -324,6 +495,27 @@ export function profileLevels(candles: Candle[], instrument: Instrument) {
     val: rows[low].price,
   };
 }
+export function tpoProfile(candles: Candle[], instrument: Instrument) {
+  const profile = volumeProfile(candles, instrument);
+  if (!profile.length) return [];
+  const step =
+    profile.length > 1
+      ? Math.abs(profile[0].price - profile[1].price)
+      : instrument.tick;
+  return profile.map((row) => {
+    const periods = new Set<number>();
+    for (const c of candles) {
+      if (c.high >= row.price - step / 2 && c.low <= row.price + step / 2)
+        periods.add(Math.floor((c.time - candles[0].time) / 1800));
+    }
+    return {
+      ...row,
+      letters: [...periods]
+        .map((i) => String.fromCharCode(65 + (i % 26)))
+        .join(""),
+    };
+  });
+}
 export function vwap(candles: Candle[]) {
   const trades = candles.flatMap((c) => c.trades);
   return (
@@ -341,7 +533,7 @@ export function optionsChain(
 ) {
   if (!instrument.options) return [];
   const step = roundTick((instrument.base / 6051.25) * 10, instrument.tick),
-    center = roundTick(price, step),
+    center = roundTick(instrument.base, step),
     days = [7, 14, 35][expiry];
   return Array.from({ length: 13 }, (_, i) => {
     const strike = roundTick(center + (6 - i) * step, instrument.tick),
@@ -353,9 +545,30 @@ export function optionsChain(
         Math.exp(-Math.abs(distance) * 0.2),
       call = Math.max(0, price - strike) + timeValue,
       put = Math.max(0, strike - price) + timeValue,
-      random = rng(i * 51 + expiry * 7 + Math.round(price));
-    const coi = Math.floor(3000 + random() * 18000),
-      poi = Math.floor(3000 + random() * 18000),
+      random = rng(Math.round(strike / instrument.tick) * 51 + expiry * 7);
+    const k = instrument.base / 6051.25;
+    const coi = Math.floor(
+        3000 +
+          19000 *
+            Math.exp(
+              -Math.pow(
+                (strike - instrument.base - (28 + expiry * 5) * k) / (25 * k),
+                2,
+              ),
+            ) +
+          random() * 1800,
+      ),
+      poi = Math.floor(
+        3000 +
+          21000 *
+            Math.exp(
+              -Math.pow(
+                (strike - instrument.base + (46 + expiry * 3) * k) / (29 * k),
+                2,
+              ),
+            ) +
+          random() * 1800,
+      ),
       gamma =
         (0.002 * Math.exp((-distance * distance) / 12)) / Math.sqrt(days / 7);
     return {
@@ -389,7 +602,15 @@ export function risk(
     loss: points * multiplier * qty,
     profit: reward * multiplier * qty,
     size: points > 0 ? Math.floor(budget / (points * multiplier)) : 0,
-    valid: (stop < entry && target > entry) || (stop > entry && target < entry),
+    valid:
+      [entry, stop, target, multiplier, qty, budget].every(Number.isFinite) &&
+      entry > 0 &&
+      stop > 0 &&
+      target > 0 &&
+      qty > 0 &&
+      Number.isInteger(qty) &&
+      budget >= 0 &&
+      ((stop < entry && target > entry) || (stop > entry && target < entry)),
   };
 }
 export const fmt = (value: number, digits = 2) =>

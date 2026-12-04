@@ -1,3 +1,5 @@
+import FootprintWorkspace from "./FootprintWorkspace";
+import { ResizeHandle } from "./controls";
 import { useMemo, useState } from "react";
 import {
   ArrowDownRight,
@@ -20,19 +22,17 @@ import {
 import Chart from "./Chart";
 import { useMarket } from "./store";
 import {
-  aggregate,
   book,
   compact,
   fmt,
-  footprint,
   levels,
   optionsChain,
   profileLevels,
   risk,
   roundTick,
   timeLabel,
-  volumeProfile,
   vwap,
+  liquidityBook,
 } from "./market";
 import type { Candle, Instrument } from "./market";
 import {
@@ -45,9 +45,11 @@ import {
   Sparkline,
   Timeframes,
   Toggle,
+  FullscreenButton,
 } from "./ui";
 export type ScreenProps = { instrument: Instrument; candles: Candle[] };
 export function Terminal({ instrument, candles }: ScreenProps) {
+  const layout = useMarket((s) => s.layout);
   const [drawing, setDrawing] = useState(false),
     [reset, setReset] = useState(0);
   return (
@@ -67,24 +69,34 @@ export function Terminal({ instrument, candles }: ScreenProps) {
             resetKey={reset}
           />
         </Panel>
-        <MarketOverview instrument={instrument} candles={candles} />
+        {layout.overview && (
+          <MarketOverview instrument={instrument} candles={candles} />
+        )}
       </div>
-      <OrderPanel
-        instrument={instrument}
-        candles={candles}
-        key={instrument.symbol}
-      />
+      {layout.trading && (
+        <>
+          <ResizeHandle field="sideWidth" />
+          <OrderPanel
+            instrument={instrument}
+            candles={candles}
+            key={instrument.symbol}
+          />
+        </>
+      )}
     </div>
   );
 }
 function MarketOverview({ instrument, candles }: ScreenProps) {
   const [tab, setTab] = useState("Market Overview"),
-    l = levels(instrument),
+    l = levels(instrument, candles.at(-1)!.close, useMarket.getState().expiry),
     price = candles.at(-1)!.close,
     profile = profileLevels(candles, instrument),
     total = candles.reduce((s, c) => s + c.volume, 0),
     buy = candles.reduce((s, c) => s + c.buy, 0),
-    net = optionsChain(instrument, price, 0).reduce((s, c) => s + c.gex, 0);
+    net = optionsChain(instrument, price, useMarket.getState().expiry).reduce(
+      (s, c) => s + c.gex,
+      0,
+    );
   return (
     <Panel className="overview">
       <div className="tab-row">
@@ -123,12 +135,12 @@ function MarketOverview({ instrument, candles }: ScreenProps) {
             </p>
           </div>
         </div>
-      ) : (
+      ) : tab!=='Market Overview'?<OverviewDetails tab={tab} instrument={instrument} candles={candles}/>: (
         <div className="overview-cards">
           <Panel title={`${instrument.symbol} Market`}>
-            <div className="market-price positive">{fmt(price)}</div>
-            <small className="positive">
-              +{fmt(price - candles[0].open)} (+
+            <div className={`market-price ${price>=candles[0].open?'positive':'negative'}`}>{fmt(price)}</div>
+            <small className={price>=candles[0].open?'positive':'negative'}>
+              {price>=candles[0].open?'+':''}{fmt(price - candles[0].open)} ({price>=candles[0].open?'+':''}
               {((price / candles[0].open - 1) * 100).toFixed(2)}%)
             </small>
             <Sparkline
@@ -209,10 +221,10 @@ function MarketOverview({ instrument, candles }: ScreenProps) {
           </Panel>
           <Panel title="Session Bias">
             <div
-              className={`bias ${price >= l.flip ? "positive" : "negative"}`}
+              className={`bias ${price >= (instrument.options?l.flip:vwap(candles)) ? "positive" : "negative"}`}
             >
               <TrendingUp size={27} />
-              {price >= l.flip ? "Bullish" : "Bearish"}
+              {price >= (instrument.options?l.flip:vwap(candles)) ? "Bullish" : "Bearish"}
             </div>
             <p>
               {price >= (instrument.options ? l.flip : vwap(candles))
@@ -228,13 +240,37 @@ function MarketOverview({ instrument, candles }: ScreenProps) {
     </Panel>
   );
 }
+function OverviewDetails({tab,instrument,candles}:ScreenProps&{tab:string}){
+ const s=useMarket(),price=candles.at(-1)!.close,l=levels(instrument,price,s.expiry),p=profileLevels(candles,instrument),chain=optionsChain(instrument,price,s.expiry),total=candles.reduce((sum,c)=>sum+c.volume,0),buy=candles.reduce((sum,c)=>sum+c.buy,0),swing=candles.slice(-30);
+ const cards=tab==='Levels & Zones'?[
+  {title:'Options Levels',rows:[['Call Wall',instrument.options?fmt(l.call):'Unavailable'],['Gamma Flip',instrument.options?fmt(l.flip):'Unavailable'],['Put Wall',instrument.options?fmt(l.put):'Unavailable']]},
+  {title:'Volume Value Area',rows:[['VAH',fmt(p.vah)],['POC',fmt(p.poc)],['VAL',fmt(p.val)]]},
+  {title:'Swing Levels · Last 30m',rows:[['Swing High',fmt(Math.max(...swing.map(c=>c.high)))],['Swing Low',fmt(Math.min(...swing.map(c=>c.low)))],['VWAP',fmt(vwap(candles))]]},
+  {title:'Distance from Spot',rows:[['Call Wall',instrument.options?fmt(l.call-price)+' pts':'Unavailable'],['Gamma Flip',instrument.options?fmt(l.flip-price)+' pts':'Unavailable'],['Put Wall',instrument.options?fmt(l.put-price)+' pts':'Unavailable']]},
+  {title:'Auction Context',rows:[['Spot',fmt(price)],['Above POC',price>=p.poc?'Yes':'No'],['In Value',price>=p.val&&price<=p.vah?'Yes':'No']]},
+ ]:tab==='Options Summary'?[
+  {title:'Model Exposure',rows:[['Net GEX',chain.length?compact(chain.reduce((sum,r)=>sum+r.gex,0)):'Unavailable'],['Expiration',`${[7,14,35][s.expiry]} days`],['Strikes',chain.length||'Unavailable']]},
+  {title:'Open Interest',rows:[['Call OI',chain.length?compact(chain.reduce((sum,r)=>sum+r.coi,0)):'Unavailable'],['Put OI',chain.length?compact(chain.reduce((sum,r)=>sum+r.poi,0)):'Unavailable'],['Put / Call',chain.length?(chain.reduce((sum,r)=>sum+r.poi,0)/chain.reduce((sum,r)=>sum+r.coi,0)).toFixed(2):'Unavailable']]},
+  {title:'Model Greeks · Mid Strike',rows:[['Delta',chain[6]?.delta.toFixed(3)||'Unavailable'],['Gamma',chain[6]?.gamma.toFixed(4)||'Unavailable'],['IV',chain.length?chain[6].iv.toFixed(1)+'%':'Unavailable']]},
+  {title:'Option Quotes · Mid Strike',rows:[['Strike',chain.length?fmt(chain[6].strike):'Unavailable'],['Call Ask',chain.length?fmt(chain[6].call+.25):'Unavailable'],['Put Ask',chain.length?fmt(chain[6].put+.25):'Unavailable']]},
+  {title:'Model Notice',rows:[['Source','Local synthetic'],['OI','Seeded model'],['Signals','Illustrative']]},
+ ]:[
+  {title:'Executed Volume',rows:[['Total',compact(total)],['Buy',compact(buy)],['Sell',compact(total-buy)]]},
+  {title:'Order Flow',rows:[['Net Delta',compact(candles.at(-1)!.cvd)],['Buy Share',(buy/total*100).toFixed(1)+'%'],['Trades',fmt(candles.reduce((sum,c)=>sum+c.trades.length,0),0)]]},
+  {title:'Price Statistics',rows:[['Open',fmt(candles[0].open)],['High',fmt(Math.max(...candles.map(c=>c.high)))],['Low',fmt(Math.min(...candles.map(c=>c.low)))]]},
+  {title:'Session State',rows:[['Minutes',candles.length],['Last Candle Vol',fmt(candles.at(-1)!.volume,0)],['VWAP',fmt(vwap(candles))]]},
+  {title:'Auction Position',rows:[['Current Price',fmt(price)],['POC',fmt(p.poc)],['From VWAP',fmt(price-vwap(candles))+' pts']]},
+ ];
+ return <div className="overview-cards">{cards.map(card=><Panel key={card.title} title={card.title}>{card.rows.map(([label,value])=><Metric key={label} label={String(label)} value={value}/>)}</Panel>)}</div>;
+}
 export function GammaOptions({ instrument, candles }: ScreenProps) {
-  const [expiry, setExpiry] = useState(0),
-    [filter, setFilter] = useState("All"),
+  const { expiry } = useMarket();
+  const setExpiry = (expiry: number) => useMarket.getState().set({ expiry });
+  const [filter, setFilter] = useState("All"),
     [selected, setSelected] = useState<number | null>(null);
   const price = candles.at(-1)!.close,
     chain = optionsChain(instrument, price, expiry),
-    l = levels(instrument),
+    l = levels(instrument, candles.at(-1)!.close, useMarket.getState().expiry),
     max = Math.max(...chain.map((c) => Math.abs(c.gex))),
     net = chain.reduce((s, c) => s + c.gex, 0),
     flow = candles.slice(-8).reverse(),
@@ -388,7 +424,11 @@ export function GammaOptions({ instrument, candles }: ScreenProps) {
               </div>
             </div>
           </Panel>
-          <Panel title="Chart Preview" className="preview-chart">
+          <Panel
+            title="Chart Preview"
+            className="preview-chart"
+            action={<FullscreenButton />}
+          >
             <Chart
               candles={candles}
               instrument={instrument}
@@ -563,11 +603,26 @@ export function Liquidity({ instrument, candles }: ScreenProps) {
     [zones, setZones] = useState(true),
     [absorption, setAbsorption] = useState(true),
     [reset, setReset] = useState(0);
-  const b = book(instrument, candles.at(-1)!.close, candles.at(-1)!.time),
+  const b = book(
+      instrument,
+      candles.at(-1)!.close,
+      candles.at(-1)!.trades.at(-1)!.time,
+    ),
     bid = b.reduce((s, b) => s + b.bid, 0),
     ask = b.reduce((s, b) => s + b.ask, 0),
     buy = candles.reduce((s, c) => s + c.buy, 0),
     sell = candles.reduce((s, c) => s + c.sell, 0);
+  const k = instrument.base / 6051.25;
+  const hotZones = liquidityBook(
+    instrument,
+    candles.at(-1)!.close,
+    candles.at(-1)!.trades.at(-1)!.time,
+    instrument.base - 65 * k,
+    instrument.base + 65 * k,
+    instrument.tick * Math.max(1, Math.ceil((2 * k) / instrument.tick)),
+  )
+    .sort((a, b) => b.bid + b.ask - a.bid - a.ask)
+    .slice(0, 4);
   return (
     <div className="workspace-two-col">
       <Panel className="main-chart-panel">
@@ -611,6 +666,7 @@ export function Liquidity({ instrument, candles }: ScreenProps) {
             <button onClick={() => setReset(reset + 1)} title="Reset zoom">
               <RotateCcw size={14} />
             </button>
+            <FullscreenButton />
           </div>
         </div>
         <Chart
@@ -678,33 +734,22 @@ export function Liquidity({ instrument, candles }: ScreenProps) {
             />
           </div>
         </Panel>
-        <Panel title="Liquidity Zones">
-          {[
-            levels(instrument).call,
-            levels(instrument).flip,
-            levels(instrument).put,
-          ].map((p, i) => (
-            <div className="liquidity-zone" key={p}>
-              <span
-                className={i === 0 ? "lime" : i === 1 ? "cyan" : "negative"}
-              >
-                {fmt(p)}
+        <Panel title="Largest Resting Zones">
+          {hotZones.map((row) => (
+            <div className="liquidity-zone" key={row.price}>
+              <span className={row.bid > row.ask ? "positive" : "negative"}>
+                {fmt(row.price)}
               </span>
               <div className="liquidity-meter">
-                <span style={{ width: `${[86, 54, 78][i]}%` }} />
+                <span
+                  style={{
+                    width: `${((row.bid + row.ask) / (hotZones[0].bid + hotZones[0].ask)) * 100}%`,
+                  }}
+                />
               </div>
               <small>
-                {
-                  [
-                    instrument.options
-                      ? "Call concentration"
-                      : "Upper resting zone",
-                    "Transition zone",
-                    instrument.options
-                      ? "Put concentration"
-                      : "Lower resting zone",
-                  ][i]
-                }
+                {compact(row.bid + row.ask)} contracts ?{" "}
+                {row.bid > row.ask ? "Bid" : "Ask"} liquidity
               </small>
             </div>
           ))}
@@ -723,296 +768,8 @@ export function Liquidity({ instrument, candles }: ScreenProps) {
     </div>
   );
 }
-export function OrderFlow({ instrument, candles }: ScreenProps) {
-  const s = useMarket(),
-    [mode, setMode] = useState("Footprint"),
-    [display, setDisplay] = useState("Bid × Ask"),
-    [imbalances, setImbalances] = useState(true),
-    [absorption, setAbsorption] = useState(true),
-    [zeros, setZeros] = useState(false),
-    [threshold, setThreshold] = useState(3),
-    [minimum, setMinimum] = useState(0),
-    [offset, setOffset] = useState(0),
-    [count, setCount] = useState(9),
-    [selected, setSelected] = useState("");
-  const data = aggregate(candles, s.timeframe),
-    end = Math.max(1, data.length - offset),
-    visible = data.slice(Math.max(0, end - count), end),
-    buy = candles.reduce((s, c) => s + c.buy, 0),
-    sell = candles.reduce((s, c) => s + c.sell, 0),
-    maxDelta = Math.max(...visible.map((c) => Math.abs(c.delta)), 1);
-  return (
-    <div className="workspace-two-col">
-      <Panel className="footprint-panel">
-        <div className="chart-toolbar">
-          <div className="segmented">
-            {["Footprint", "Cluster", "Delta", "T&S"].map((t) => (
-              <button
-                key={t}
-                className={mode === t ? "active" : ""}
-                onClick={() => setMode(t)}
-              >
-                {t}
-              </button>
-            ))}
-          </div>
-          <Select
-            label="Footprint timeframe"
-            value={s.timeframe}
-            onChange={(v) => s.set({ timeframe: Number(v) })}
-          >
-            {[1, 5, 15, 30].map((v) => (
-              <option key={v} value={v}>
-                {v}m
-              </option>
-            ))}
-          </Select>
-          <Select
-            label="Footprint display"
-            value={display}
-            onChange={setDisplay}
-          >
-            <option>Bid × Ask</option>
-            <option>Volume</option>
-            <option>Delta</option>
-          </Select>
-          <div className="toolbar-right">
-            <Toggle
-              label="Imbalance"
-              checked={imbalances}
-              onChange={() => setImbalances(!imbalances)}
-            />
-            <Toggle
-              label="Absorption"
-              checked={absorption}
-              onChange={() => setAbsorption(!absorption)}
-            />
-            <Toggle
-              label="Zeros"
-              checked={zeros}
-              onChange={() => setZeros(!zeros)}
-            />
-          </div>
-        </div>
-        {mode === "T&S" ? (
-          <div className="footprint-tape">
-            <TimeSales candles={candles} />
-          </div>
-        ) : (
-          <>
-            <div
-              className="footprint-grid"
-              onWheel={(e) =>
-                setCount(
-                  Math.max(4, Math.min(16, count + (e.deltaY > 0 ? 1 : -1))),
-                )
-              }
-            >
-              <div className="footprint-watermark">
-                {instrument.symbol} · {s.timeframe}m{" "}
-                <span>{mode.toUpperCase()}</span>
-              </div>
-              {visible.map((c) => {
-                const rows = footprint(c, instrument).filter(
-                    (r) =>
-                      r.ask + r.bid >= minimum && (zeros || r.ask + r.bid > 0),
-                  ),
-                  max = Math.max(...rows.map((r) => r.bid + r.ask), 1);
-                const stacked = rows.map((r, index) =>
-                  [-2, -1, 0].some((start) =>
-                    [start, start + 1, start + 2].every((offset) => {
-                      const row = rows[index + offset];
-                      return (
-                        row &&
-                        Math.sign(row.ask - row.bid) ===
-                          Math.sign(r.ask - r.bid) &&
-                        Math.max(row.ask, row.bid) /
-                          Math.max(1, Math.min(row.ask, row.bid)) >=
-                          threshold
-                      );
-                    }),
-                  ),
-                );
-                return (
-                  <div
-                    className="footprint-candle"
-                    key={c.time}
-                    style={{
-                      paddingTop: `${20 + ((Math.max(...visible.map((v) => v.high)) - c.high) / Math.max(instrument.tick, Math.max(...visible.map((v) => v.high)) - Math.min(...visible.map((v) => v.low)))) * 120}px`,
-                    }}
-                  >
-                    <div
-                      className={`candle-stem ${c.delta >= 0 ? "up" : "down"}`}
-                    />
-                    <div className="footprint-rows">
-                      {rows.map((r, rowIndex) => {
-                        const im =
-                            Math.max(r.ask, r.bid) /
-                              Math.max(1, Math.min(r.ask, r.bid)) >=
-                            threshold,
-                          delta = r.ask - r.bid;
-                        return (
-                          <button
-                            key={r.price}
-                            title={`${fmt(r.price)} | Bid ${r.bid} · Ask ${r.ask} · Delta ${delta}`}
-                            className={`footprint-cell ${imbalances && im ? (r.ask > r.bid ? "buy-imbalance" : "sell-imbalance") : ""} ${imbalances && stacked[rowIndex] ? "stacked-imbalance" : ""} ${absorption && im && (rowIndex === 0 || rowIndex === rows.length - 1) && r.ask + r.bid < max * 0.2 ? "exhausted" : ""} ${absorption && im && Math.abs(c.close - c.open) < (c.high - c.low) * 0.3 ? "absorbed" : ""}`}
-                            style={{
-                              background:
-                                mode === "Cluster"
-                                  ? `rgba(${delta > 0 ? "0,217,130" : "255,64,85"},${((r.bid + r.ask) / max) * 0.5})`
-                                  : undefined,
-                            }}
-                            onClick={() =>
-                              setSelected(
-                                `${timeLabel(c.time)} · ${fmt(r.price)} · Bid ${r.bid} × Ask ${r.ask} · Δ ${delta}`,
-                              )
-                            }
-                          >
-                            {mode === "Delta" || display === "Delta"
-                              ? `${delta > 0 ? "+" : ""}${delta}`
-                              : display === "Volume"
-                                ? fmt(r.bid + r.ask, 0)
-                                : `${r.bid || (zeros ? "0" : "—")} × ${r.ask || (zeros ? "0" : "—")}`}
-                          </button>
-                        );
-                      })}
-                    </div>
-                    <span className="footprint-time">{timeLabel(c.time)}</span>
-                    <span className={c.delta >= 0 ? "positive" : "negative"}>
-                      {c.delta > 0 ? "+" : ""}
-                      {compact(c.delta)}
-                    </span>
-                  </div>
-                );
-              })}
-            </div>
-            <div className="footprint-navigation">
-              <button
-                disabled={end <= count}
-                onClick={() =>
-                  setOffset(Math.min(data.length - count, offset + count))
-                }
-              >
-                <ChevronsLeft size={15} /> Earlier
-              </button>
-              <span>
-                {selected || "Scroll to zoom · Select a price level to inspect"}
-              </span>
-              <button
-                disabled={offset === 0}
-                onClick={() => setOffset(Math.max(0, offset - count))}
-              >
-                Later <ChevronsRight size={15} />
-              </button>
-            </div>
-            <div className="delta-pane">
-              <b>Delta</b>
-              <div className="delta-bars">
-                {visible.map((c) => (
-                  <div
-                    key={c.time}
-                    className={c.delta >= 0 ? "positive-bg" : "negative-bg"}
-                    style={{
-                      height: `${(Math.abs(c.delta) / maxDelta) * 75}%`,
-                      alignSelf: c.delta >= 0 ? "flex-end" : "flex-start",
-                    }}
-                    title={`${timeLabel(c.time)} · ${c.delta}`}
-                  />
-                ))}
-              </div>
-            </div>
-            <div className="footprint-cvd">
-              <b>
-                Cumulative Delta{" "}
-                <strong className="positive">
-                  {compact(candles.at(-1)!.cvd)}
-                </strong>
-              </b>
-              <Sparkline values={candles.map((c) => c.cvd)} />
-            </div>
-          </>
-        )}
-      </Panel>
-      <aside className="analytics-sidebar">
-        <Panel title="Order Flow Stats">
-          <Metric label="Total Volume" value={compact(buy + sell)} />
-          <Metric label="Buy Volume" value={compact(buy)} tone="positive" />
-          <Metric label="Sell Volume" value={compact(sell)} tone="negative" />
-          <Metric
-            label="Delta"
-            value={compact(buy - sell)}
-            tone={buy >= sell ? "positive" : "negative"}
-          />
-          <Metric
-            label="Delta %"
-            value={`${(((buy - sell) / (buy + sell)) * 100).toFixed(2)}%`}
-          />
-          <Metric
-            label="Buy / Sell Ratio"
-            value={`${(buy / sell).toFixed(2)} : 1`}
-          />
-          <Metric
-            label="Trades"
-            value={fmt(
-              candles.reduce((s, c) => s + c.trades.length, 0),
-              0,
-            )}
-          />
-        </Panel>
-        <Panel title="Footprint Settings">
-          <label className="stacked-field">
-            Imbalance threshold
-            <Select
-              label="Imbalance threshold"
-              value={threshold}
-              onChange={(v) => setThreshold(Number(v))}
-            >
-              <option value="2">200% · 2:1</option>
-              <option value="3">300% · 3:1</option>
-              <option value="4">400% · 4:1</option>
-            </Select>
-          </label>
-          <label className="stacked-field">
-            Minimum level volume
-            <input
-              aria-label="Minimum volume"
-              type="number"
-              min="0"
-              step="100"
-              value={minimum}
-              onChange={(e) => setMinimum(Math.max(0, Number(e.target.value)))}
-            />
-          </label>
-          <label className="stacked-field">
-            Visible candles
-            <input
-              type="range"
-              aria-label="Visible footprint candles"
-              min="4"
-              max="16"
-              value={count}
-              onChange={(e) => setCount(Number(e.target.value))}
-            />
-          </label>
-        </Panel>
-        <Panel title="Cluster Legend">
-          <div className="legend-item">
-            <span className="legend-box positive-bg" /> Buy imbalance
-          </div>
-          <div className="legend-item">
-            <span className="legend-box negative-bg" /> Sell imbalance
-          </div>
-          <div className="legend-item">
-            <span className="legend-box gold-border" /> Absorption candidate
-          </div>
-          <p className="help-text">
-            Every bid and ask value is aggregated from the same simulated trades
-            used by the terminal.
-          </p>
-        </Panel>
-      </aside>
-    </div>
-  );
+export function OrderFlow(props: ScreenProps) {
+  return <FootprintWorkspace {...props} />;
 }
 function TimeSales({ candles }: { candles: Candle[] }) {
   return (
@@ -1055,12 +812,19 @@ export function ProfileDom({ instrument, candles }: ScreenProps) {
     [profile, setProfile] = useState(true),
     [anchor, setAnchor] = useState(false),
     [tpo, setTpo] = useState(false),
+    [anchorStart, setAnchorStart] = useState<number | null>(null),
     [selected, setSelected] = useState<number | null>(null),
     price = candles.at(-1)!.close,
-    depth = book(instrument, price, candles.at(-1)!.time),
+    depth = book(instrument, price, candles.at(-1)!.trades.at(-1)!.time),
     max = Math.max(...depth.flatMap((b) => [b.bid, b.ask])),
     p = profileLevels(
-      anchor ? candles.slice(Math.floor(candles.length / 2)) : candles,
+      anchor
+        ? candles.filter(
+            (c) =>
+              c.time >=
+              (anchorStart ?? candles[Math.floor(candles.length / 2)].time),
+          )
+        : candles,
       instrument,
     );
   return (
@@ -1073,9 +837,19 @@ export function ProfileDom({ instrument, candles }: ScreenProps) {
               <Toggle
                 label="Volume Profile"
                 checked={profile}
-                onChange={() => setProfile(!profile)}
+                onChange={() => {
+                  setProfile(!profile);
+                  if (profile) setTpo(false);
+                }}
               />
-              <Toggle label="TPO" checked={tpo} onChange={() => setTpo(!tpo)} />
+              <Toggle
+                label="TPO"
+                checked={tpo}
+                onChange={() => {
+                  setTpo(!tpo);
+                  if (!tpo) setProfile(true);
+                }}
+              />
               <Select
                 label="Profile session"
                 value={anchor ? "Anchored" : "Session"}
@@ -1084,35 +858,46 @@ export function ProfileDom({ instrument, candles }: ScreenProps) {
                 <option>Session</option>
                 <option>Anchored</option>
               </Select>
+              <FullscreenButton />
             </div>
           </div>
+          {anchor && (
+            <div className="anchor-toolbar">
+              <label>
+                Anchor start{" "}
+                <Select
+                  label="Profile anchor start"
+                  value={
+                    anchorStart ?? candles[Math.floor(candles.length / 2)].time
+                  }
+                  onChange={(v) => setAnchorStart(Number(v))}
+                >
+                  {candles
+                    .filter(
+                      (c, i) =>
+                        i % 15 === 0 ||
+                        c.time ===
+                          (anchorStart ??
+                            candles[Math.floor(candles.length / 2)].time),
+                    )
+                    .map((c) => (
+                      <option value={c.time} key={c.time}>
+                        {timeLabel(c.time)} UTC
+                      </option>
+                    ))}
+                </Select>
+              </label>
+              <small>Volume since the selected session candle</small>
+            </div>
+          )}
           <Chart
             candles={candles}
             instrument={instrument}
             mode={profile ? "profile" : "normal"}
             anchor={anchor}
+            anchorTime={anchorStart ?? undefined}
+            tpo={tpo}
           />
-          {tpo && (
-            <div
-              className="tpo-overlay"
-              title="Letters identify consecutive 30-minute auction periods"
-            >
-              {volumeProfile(candles, instrument)
-                .slice(0, 20)
-                .map((p, i) => (
-                  <div key={p.price}>
-                    <span>{fmt(p.price)}</span>
-                    <b>
-                      {"ABCDEFGHIJK".slice(
-                        0,
-                        Math.max(1, Math.ceil(p.volume / 2000)),
-                      )}
-                    </b>
-                    <small>{String.fromCharCode(65 + (i % 11))}</small>
-                  </div>
-                ))}
-            </div>
-          )}
         </Panel>
         <div className="profile-stats">
           <Panel title="Value Area High">
@@ -1226,7 +1011,11 @@ export function ProfileDom({ instrument, candles }: ScreenProps) {
         <Panel title="Auction Context">
           <Metric
             label="Profile"
-            value={anchor ? "Second half" : "Full session"}
+            value={
+              anchor
+                ? `From ${timeLabel(anchorStart ?? candles[Math.floor(candles.length / 2)].time)}`
+                : "Full session"
+            }
           />
           <Metric label="Current Price" value={fmt(price)} tone="positive" />
           <Metric label="Value Area" value="70% of volume" />
@@ -1240,7 +1029,7 @@ export function ProfileDom({ instrument, candles }: ScreenProps) {
 }
 export function Intelligence({ instrument, candles }: ScreenProps) {
   const s = useMarket(),
-    l = levels(instrument),
+    l = levels(instrument, candles.at(-1)!.close, useMarket.getState().expiry),
     price = candles.at(-1)!.close,
     [entry, setEntry] = useState(price),
     [stop, setStop] = useState(
@@ -1467,7 +1256,12 @@ export function Intelligence({ instrument, candles }: ScreenProps) {
           <Replay />
         </div>
       </div>
-      <Journal instrument={instrument} candles={candles} />
+      {s.layout.journal && (
+        <>
+          <ResizeHandle field="journalHeight" vertical />
+          <Journal instrument={instrument} candles={candles} />
+        </>
+      )}
     </div>
   );
 }
@@ -1545,7 +1339,7 @@ export function Replay() {
         <Select
           label="Replay session"
           value={s.day}
-          onChange={(v) => s.set({ day: Number(v), cursor: 1, playing: false })}
+          onChange={(v) => s.seek(1, Number(v))}
         >
           <option value="0">Mar 16, 2026</option>
           <option value="1">Mar 17, 2026</option>
@@ -1567,15 +1361,12 @@ export function Replay() {
         </label>
       </div>
       <div className="replay-buttons">
-        <button
-          aria-label="Replay start"
-          onClick={() => s.set({ cursor: 1, playing: false })}
-        >
+        <button aria-label="Replay start" onClick={() => s.seek(1)}>
           <ChevronFirst size={18} />
         </button>
         <button
           aria-label="Previous candle"
-          onClick={() => s.set({ cursor: Math.max(1, s.cursor - 1) })}
+          onClick={() => s.seek(Math.max(1, s.cursor - 1))}
         >
           <ChevronsLeft size={18} />
         </button>
@@ -1585,6 +1376,9 @@ export function Replay() {
           onClick={() =>
             s.set({
               playing: !s.playing,
+              mode: "replay",
+              resumeMode: "replay",
+              liveTick: 13,
               cursor: s.cursor === 330 ? 1 : s.cursor,
             })
           }
@@ -1594,10 +1388,7 @@ export function Replay() {
         <button aria-label="Next candle" onClick={s.advance}>
           <ChevronsRight size={18} />
         </button>
-        <button
-          aria-label="Replay end"
-          onClick={() => s.set({ cursor: 330, playing: false })}
-        >
+        <button aria-label="Replay end" onClick={() => s.seek(330)}>
           <ChevronLast size={18} />
         </button>
       </div>
@@ -1608,9 +1399,7 @@ export function Replay() {
         min="1"
         max="330"
         value={s.cursor}
-        onChange={(e) =>
-          s.set({ cursor: Number(e.target.value), playing: false })
-        }
+        onChange={(e) => s.seek(Number(e.target.value))}
       />
       <div className="replay-time">
         {timeLabel(1773651600 + (s.cursor - 1) * 60)} <span>/ 14:29 UTC</span>
@@ -1624,7 +1413,8 @@ function Journal({ instrument, candles }: ScreenProps) {
     [tab, setTab] = useState("Trades"),
     [note, setNote] = useState(""),
     [selected, setSelected] = useState<string | null>(null);
-  const entries = s.journal,
+  const entries =
+      tab === "Sample History" ? s.sampleAccount.journal : s.journal,
     closed = entries.filter((e) => e.qty > 0),
     wins = closed.filter((e) => e.pnl > 0).length;
   const selectedEntry = entries.find((e) => e.id === selected);
@@ -1639,10 +1429,13 @@ function Journal({ instrument, candles }: ScreenProps) {
     <Panel className="journal">
       <div className="journal-header">
         <h3>
-          <BookOpen size={18} /> Trade Journal
+          <BookOpen size={18} /> Trade Journal{" "}
+          {s.accountMode === "sample" && (
+            <span className="badge gold">SAMPLE ACCOUNT</span>
+          )}
         </h3>
         <div className="tab-row">
-          {["Trades", "Notes", "Performance"].map((t) => (
+          {["Trades", "Notes", "Performance", "Sample History"].map((t) => (
             <button
               key={t}
               className={tab === t ? "active" : ""}
@@ -1734,7 +1527,7 @@ function Journal({ instrument, candles }: ScreenProps) {
                       </td>
                       <td>
                         <span className="badge">
-                          {e.qty ? "Paper trade" : "Note"}
+                          {e.sample ? "Sample" : e.qty ? "Paper trade" : "Note"}
                         </span>
                       </td>
                     </tr>
@@ -1783,8 +1576,12 @@ function Journal({ instrument, candles }: ScreenProps) {
           />
           <Metric
             label="Net P/L"
-            value={`$${fmt(s.realized)}`}
-            tone={s.realized >= 0 ? "positive" : "negative"}
+            value={`$${fmt(closed.reduce((sum, e) => sum + e.pnl, 0))}`}
+            tone={
+              closed.reduce((sum, e) => sum + e.pnl, 0) >= 0
+                ? "positive"
+                : "negative"
+            }
           />
           <Metric label="Journal Entries" value={entries.length} />
         </Panel>
